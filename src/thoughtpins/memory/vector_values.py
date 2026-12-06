@@ -44,6 +44,27 @@ def _qdrant_vector_size(collection_info: Any) -> int | None:
     return getattr(vectors, "size", None)
 
 
+def _qdrant_schema_problem(collection_info: Any, dimension: int) -> str | None:
+    """Why a collection cannot hold a dedicated encoder's vectors, or None if it can.
+
+    It needs one unnamed dense vector of exactly this dimension under cosine
+    distance. A named vector rejects the unnamed upserts, and another metric
+    returns distances where search reads larger scores as closer.
+    """
+    try:
+        vectors = collection_info.config.params.vectors
+    except AttributeError:
+        return "unreadable vector schema"
+    if vectors is None or isinstance(vectors, dict):
+        return "named or missing vector"
+    if getattr(vectors, "size", None) != dimension:
+        return "dimension"
+    distance = getattr(vectors, "distance", None)
+    if getattr(distance, "value", distance) != "Cosine":
+        return "distance"
+    return None
+
+
 def _vector_dimension(vectors: list[list[float]]) -> int | None:
     if not vectors or not vectors[0]:
         return None

@@ -91,7 +91,16 @@ def test_a_changed_encoder_serves_none_of_the_old_vectors_and_reports_them_missi
         store.close()
 
 
-def test_a_mismatched_index_is_refused_and_the_store_is_closed(hosted, tmp_path):
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"size": 5, "distance": "Cosine"},
+        {"size": DIMENSION, "distance": "Euclid"},
+        {"named": "dense", "size": DIMENSION, "distance": "Cosine"},
+    ],
+    ids=["wrong-dimension", "euclidean", "named-vector"],
+)
+def test_an_incompatible_index_is_refused_and_the_store_is_closed(hosted, tmp_path, schema):
     from qdrant_client import QdrantClient
     from qdrant_client.models import Distance, VectorParams
 
@@ -101,9 +110,12 @@ def test_a_mismatched_index_is_refused_and_the_store_is_closed(hosted, tmp_path)
     store = _store()
     name = store._collection_name
     store.close()
+    params = VectorParams(size=schema["size"], distance=Distance(schema["distance"]))
     client = QdrantClient(path=str(tmp_path / "qdrant"))
     client.delete_collection(collection_name=name)
-    client.create_collection(collection_name=name, vectors_config=VectorParams(size=5, distance=Distance.COSINE))
+    client.create_collection(
+        collection_name=name, vectors_config={schema["named"]: params} if "named" in schema else params
+    )
     client.close()
 
     vector_store.close_vector_store()
@@ -158,6 +170,118 @@ def test_an_unavailable_local_encoder_does_not_fall_back_to_another_model(hosted
         assert hosted["calls"] == 0
     finally:
         store.close()
+
+
+def test_a_collection_created_first_by_another_process_is_validated_and_used(hosted, monkeypatch):
+    from thoughtpins.memory.vector_store import VectorStore
+
+    create = VectorStore._create_qdrant_collection
+
+    def lose_the_race(self):
+        create(self)  # The other process wins...
+        raise RuntimeError("Collection already exists")  # ...so this create fails.
+
+    monkeypatch.setattr(VectorStore, "_create_qdrant_collection", lose_the_race)
+    store = _store()
+    try:
+        # Local mode would otherwise fall back to an in-process index and hide the failure.
+        assert store._is_qdrant_backend()
+        store.add(["memory"], ["Walked the harbour market"], [{"user_id": "owner"}])
+        assert [hit["id"] for hit in store.search("Walked the harbour market", user_id="owner")] == ["memory"]
+    finally:
+        store.close()
+
+
+def test_chroma_refuses_a_dedicated_encoder(hosted):
+    from thoughtpins.memory.embeddings import EmbeddingUnavailable
+
+    # Chroma has one unversioned collection: a changed encoder would serve old vectors.
+    hosted["configure"](VECTOR_MODE="chroma")
+    with pytest.raises(EmbeddingUnavailable, match="qdrant_local"):
+        _store()
+
+
+def test_an_unverified_local_encoder_writes_nothing_and_reports_everything_missing(hosted, tmp_path):
+    from qdrant_client import QdrantClient
+    from qdrant_client.models import Distance, PointStruct, VectorParams
+
+    from thoughtpins.memory.embeddings import EmbeddingUnavailable
+    from thoughtpins.memory.vector_values import _qdrant_point_id
+
+    # A legacy collection from an earlier, unverified load of the same model.
+    client = QdrantClient(path=str(tmp_path / "qdrant"))
+    client.create_collection("journal_memories_384", vectors_config=VectorParams(size=384, distance=Distance.COSINE))
+    client.upsert(
+        "journal_memories_384",
+        points=[PointStruct(id=_qdrant_point_id("legacy"), vector=[1.0] + [0.0] * 383, payload={"user_id": "owner"})],
+    )
+    client.close()
+    hosted["configure"](EMBEDDING_PROVIDER="local", LOCAL_EMBEDDING_PATH=str(tmp_path / "absent"))
+    store = _store()
+    try:
+        unit = [1.0] + [0.0] * 383
+        with pytest.raises(EmbeddingUnavailable):
+            store.add(["new"], ["text"], [{"user_id": "owner"}], vectors=[unit])
+        with pytest.raises(EmbeddingUnavailable):
+            store.add(["new"], ["text"], [{"user_id": "owner"}])
+        assert store.count() == 1  # The legacy collection is left as it was.
+        # Nothing is indexed under a verified identity, so the repair sweep sees all of it.
+        assert store.missing_ids(["legacy", "new"]) == ["legacy", "new"]
+        assert store.search("text", user_id="owner") == []
+        assert store.embedding_status()["dense"] == "unavailable"
+        # Deletion still reaches every generation: account erasure must not wait on the model.
+        store.delete(["legacy"])
+        assert store.count() == 0
+    finally:
+        store.close()
+
+
+def test_live_vector_health_reports_storage_and_the_encoder_separately(hosted, tmp_path):
+    from thoughtpins import runtime_health
+    from thoughtpins.memory import vector_store
+
+    hosted["configure"](
+        EMBEDDING_PROVIDER="local", LOCAL_EMBEDDING_PATH=str(tmp_path / "absent"), VECTOR_HEALTHCHECK_LIVE=True
+    )
+    vector_store.close_vector_store()
+    try:
+        health = runtime_health.vector_health()
+    finally:
+        vector_store.close_vector_store()
+    assert health["status"] == "ok"
+    assert (health["embedding"]["dense"], health["embedding"]["reason"]) == ("unavailable", "local_encoder_unavailable")
+
+
+def test_a_legacy_resize_keeps_other_generations_and_a_reset_clears_them(hosted):
+    from qdrant_client.models import Distance, VectorParams
+
+    dedicated = _store()
+    try:
+        dedicated.add(["dedicated"], ["Walked the harbour market"], [{"user_id": "owner"}])
+        sibling = dedicated._collection_name
+        dedicated._require_object_backend().create_collection(
+            "unrelated_collection", vectors_config=VectorParams(size=2, distance=Distance.COSINE)
+        )
+    finally:
+        dedicated.close()
+
+    hosted["configure"](EMBEDDING_PROVIDER="llm")
+    legacy = _store()
+    try:
+        # Local development resizes the legacy index automatically for a new dimension.
+        legacy.add(["legacy"], ["text"], [{"user_id": "owner"}], vectors=[[1.0, 0.0, 0.0, 0.0]])
+        backend = legacy._require_object_backend()
+        names = {collection.name for collection in backend.get_collections().collections}
+        assert {sibling, "unrelated_collection", "journal_memories_4"} <= names
+        assert backend.count(collection_name=sibling).count == 1
+
+        legacy.reset()  # A deliberate reset clears every generation, and only this application's.
+        backend = legacy._require_object_backend()  # Local Qdrant reopens its client on a reset.
+        names = {collection.name for collection in backend.get_collections().collections}
+        assert sibling not in names
+        assert "unrelated_collection" in names
+    finally:
+        legacy.close()
 
 
 def test_the_default_llm_provider_keeps_its_collection_name(monkeypatch):

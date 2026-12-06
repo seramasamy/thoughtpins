@@ -15,6 +15,7 @@ from thoughtpins.memory.vector_values import (
     _looks_like_dimension_error,
     _qdrant_collection_name,
     _qdrant_point_id,
+    _qdrant_schema_problem,
     _qdrant_vector_size,
     _vector_dimension,
 )
@@ -40,6 +41,10 @@ class VectorStore:
     def initialize(self) -> None:
         mode = config.VECTOR_MODE
         self._init_embedding_model()
+        if mode == "chroma" and self._encoder is not None:
+            # Chroma keeps one unversioned collection, so a changed encoder would
+            # be served the previous encoder's vectors.
+            raise EmbeddingUnavailable("Dedicated encoders need qdrant_local, qdrant_remote, faiss or memory")
 
         if mode == "qdrant_local":
             self._init_qdrant(remote=False)
@@ -107,12 +112,17 @@ class VectorStore:
             try:
                 info = self._backend.get_collection(self._collection_name)
             except Exception:
-                self._create_qdrant_collection()
-            else:
+                try:
+                    self._create_qdrant_collection()
+                    info = None
+                except Exception:
+                    # API and worker can both create it on a first boot: validate the winner's.
+                    info = self._backend.get_collection(self._collection_name)
+            if info is not None:
+                if self._encoder is not None and _qdrant_schema_problem(info, self._dimension):
+                    raise EmbeddingUnavailable(_INDEX_MISMATCH)
                 existing_size = _qdrant_vector_size(info)
                 if existing_size and existing_size != self._dimension:
-                    if self._encoder is not None:
-                        raise EmbeddingUnavailable(_INDEX_MISMATCH)
                     if config.is_production():
                         raise RuntimeError(
                             "Qdrant collection dimension does not match the configured embedding dimension; run a controlled reindex"
@@ -152,11 +162,17 @@ class VectorStore:
         ensure_remote_tenant_index(backend, self._collection_name, remote=self._qdrant_path is None)
         logger.info("Created Qdrant collection '{}'", self._collection_name)
 
-    def _recreate_qdrant_collection(self) -> None:
+    def _recreate_qdrant_collection(self, *, every_generation: bool = False) -> None:
+        """Recreate the active collection; only a deliberate reset clears every generation.
+
+        An automatic recreation (a legacy dimension change) leaves other
+        identities' collections alone: rollback and deletion rely on them.
+        """
         self._set_qdrant_collection_for_dimension()
         self._reset_qdrant_client()
         backend = self._require_object_backend()
-        for collection_name in self._qdrant_collection_names():
+        names = self._qdrant_collection_names() if every_generation else [self._collection_name]
+        for collection_name in names:
             backend.delete_collection(collection_name=collection_name)
         self._create_qdrant_collection()
         self._reset_qdrant_client()
@@ -240,6 +256,14 @@ class VectorStore:
 
         raise EmbeddingUnavailable("No embedding model is configured")
 
+    def _encoder_unverified(self) -> bool:
+        """A dedicated encoder whose files failed verification has no identity to index under."""
+        return self._encoder is not None and not self._semantic_identity
+
+    def embedding_status(self) -> dict[str, Any] | None:
+        """The dedicated encoder's capability record; None for the legacy llm provider."""
+        return self._encoder.status() if self._encoder is not None else None
+
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         """Embed texts for storage. A provider failure raises."""
         return self._embed(texts)
@@ -258,6 +282,9 @@ class VectorStore:
             raise ValueError("ids and texts must have the same length")
         if metadata is not None and len(metadata) != len(ids):
             raise ValueError("metadata and ids must have the same length")
+        if self._encoder_unverified():
+            # Not even precomputed vectors: their encoder could not be the verified one.
+            raise EmbeddingUnavailable("Local encoder unavailable; nothing is indexed until it is restored")
         # A provider failure raises and writes nothing, so the repair sweep
         # still sees these ids as missing and retries them.
         vectors = self.embed_documents(texts) if vectors is None else vectors
@@ -460,6 +487,8 @@ class VectorStore:
         """Return the ids that have no vector in the active index, in input order."""
         if not ids:
             return []
+        if self._encoder_unverified():
+            return list(ids)
         if hasattr(self, "_faiss_index"):
             present = set(self._faiss_ids)
         elif isinstance(self._backend, str) and self._backend == "memory":
@@ -488,7 +517,7 @@ class VectorStore:
                 logger.debug("Chroma collection delete skipped during reset", exc_info=True)
             self._collection = backend.get_or_create_collection(name=self._collection_name)
         elif self._backend is not None:
-            self._recreate_qdrant_collection()
+            self._recreate_qdrant_collection(every_generation=True)
 
     def count(self) -> int:
         if hasattr(self, "_faiss_index"):

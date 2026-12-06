@@ -56,8 +56,12 @@ dependencies = [
     "Pillow>=13.0.0",
     # EMBEDDING_PROVIDER=local: the pinned ONNX encoder in memory/embeddings.py.
     # Its identity includes both versions, so an upgrade forces a reindex.
-    "fastembed>=0.9.1",
-    "onnxruntime>=1.32.0",
+    # Only where onnxruntime 1.32 publishes wheels (it has no source build): Linux
+    # x86_64/aarch64, Windows x64/ARM64, and Apple silicon on macOS 14+ (Darwin
+    # 23). A base install still resolves elsewhere, e.g. Intel macOS, where the
+    # local encoder reports itself unavailable.
+    "fastembed>=0.9.1; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and platform_machine == 'arm64' and platform_release >= '23') or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'ARM64'))",
+    "onnxruntime>=1.32.0; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and platform_machine == 'arm64' and platform_release >= '23') or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'ARM64'))",
 ]
 
 [project.optional-dependencies]

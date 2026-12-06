@@ -35,6 +35,8 @@ def _fraction(value: float, denominator: int) -> Fraction:
 
 
 def test_the_offline_encoder_evaluation_reproduces(offline_local_encoder):
+    # The runtime installs only where onnxruntime publishes wheels (see pyproject.toml).
+    pytest.importorskip("fastembed")
     from thoughtpins.memory.embedding_evaluation import evaluate
 
     report = evaluate()

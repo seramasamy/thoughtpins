@@ -64,6 +64,8 @@ def test_vendored_files_are_the_pinned_ones():
 
 
 def test_the_local_encoder_reproduces_sentence_transformers_offline(provider, no_network):
+    # The runtime installs only where onnxruntime publishes wheels (see pyproject.toml).
+    pytest.importorskip("fastembed")
     from thoughtpins.memory.embeddings import MODEL, REVISION, DedicatedEncoder
 
     reference = json.loads(REFERENCE.read_text(encoding="utf-8"))

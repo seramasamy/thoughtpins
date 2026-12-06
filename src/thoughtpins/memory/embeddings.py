@@ -8,7 +8,9 @@ leaves the encoder unavailable instead of substituting another model.
 
 The embedding identity hashes the weights, preprocessing, runtime versions and
 normalisation. It names the vector collection, so changing any of them forces a
-reindex instead of mixing vectors from two encoders at the same dimension.
+reindex instead of mixing vectors from two encoders at the same dimension. A
+hosted identity covers what the client can observe (base URL, model name,
+dimension); a provider changing the weights behind a model name is not visible.
 
 These vectors match sentence-transformers on the same revision to within the
 tested 1e-6 (1.6e-7 measured; ``tests/fixtures/encoder_reference_vectors.json``).
@@ -136,7 +138,11 @@ class DedicatedEncoder:
             self.reason = "local_encoder_unavailable"
             # These messages are fixed strings; any other error is named by type only.
             detail = str(exc) if isinstance(exc, EmbeddingUnavailable) else type(exc).__name__
-            logger.warning("Local encoder unavailable ({})", detail)
+            logger.warning(
+                "Local encoder unavailable ({}); dense search and indexing stay off until the pinned files "
+                "are back under LOCAL_EMBEDDING_PATH (a git clone includes them) and the process restarts",
+                detail,
+            )
 
     def _load_local(self) -> None:
         if config.LOCAL_EMBEDDING_BACKEND != "fastembed":

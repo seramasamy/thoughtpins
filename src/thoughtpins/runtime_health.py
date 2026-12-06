@@ -137,7 +137,12 @@ def vector_health() -> dict[str, Any]:
     try:
         from thoughtpins.memory.vector_store import get_vector_store
 
-        count = get_vector_store().count()
+        store = get_vector_store()
+        count = store.count()
+        embedding = store.embedding_status()
+        if embedding is not None:
+            # Storage can be reachable while dense search is off; this says which.
+            details["embedding"] = embedding
         return {"status": "ok", "points": count, **details}
     except Exception as e:
         return {"status": "error", "detail": str(e)[:200], **details}
