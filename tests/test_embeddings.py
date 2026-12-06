@@ -128,6 +128,22 @@ def test_a_changed_or_missing_file_leaves_the_encoder_unavailable(provider, tmp_
         encoder.encode(["no vector may stand in for this"])
 
 
+def test_verified_files_whose_runtime_fails_lend_no_identity(provider, monkeypatch):
+    fastembed = pytest.importorskip("fastembed")
+    from thoughtpins.memory.embeddings import DedicatedEncoder
+
+    def broken_runtime(*args, **kwargs):
+        raise RuntimeError("onnxruntime could not create a session")
+
+    monkeypatch.setattr(fastembed, "TextEmbedding", broken_runtime)
+    provider("local")
+
+    encoder = DedicatedEncoder(_refuse_hosted)
+
+    # The hashes passed, but no working encoder stands behind them.
+    assert (encoder.available, encoder.reason, encoder.identity) == (False, "local_encoder_unavailable", "unavailable")
+
+
 def test_an_unsupported_backend_or_missing_directory_is_unavailable(provider, tmp_path):
     from thoughtpins.memory.embeddings import DedicatedEncoder
 

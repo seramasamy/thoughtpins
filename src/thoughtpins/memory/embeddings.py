@@ -136,6 +136,9 @@ class DedicatedEncoder:
             self._model = None
             self.available = False
             self.reason = "local_encoder_unavailable"
+            # Verified files that then fail to load or probe have no working
+            # encoder behind them, so they lend no identity to index under.
+            self.identity = "unavailable"
             # These messages are fixed strings; any other error is named by type only.
             detail = str(exc) if isinstance(exc, EmbeddingUnavailable) else type(exc).__name__
             logger.warning(
