@@ -33,3 +33,4 @@ write_probe_*/
 htmlcov/**
 *.log
 *.sqlite3
+models

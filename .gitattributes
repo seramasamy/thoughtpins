@@ -44,3 +44,9 @@ Dockerfile text eol=lf
 *.p12 binary
 *.keystore binary
 *.jks binary
+
+# Vendored local encoder. Every byte is pinned by SHA-256 in
+# src/thoughtpins/memory/embeddings.py, so no file here may be normalised.
+# export-ignore keeps the 90 MB weights out of `git archive` (the deploy
+# export): production embeds through the hosted provider.
+models/** binary export-ignore

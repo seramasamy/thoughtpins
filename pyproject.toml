@@ -54,6 +54,10 @@ dependencies = [
     # pypdf floor: see the note on the same floor in the optional dependencies.
     "pypdf>=6.21.4",
     "Pillow>=13.0.0",
+    # EMBEDDING_PROVIDER=local: the pinned ONNX encoder in memory/embeddings.py.
+    # Its identity includes both versions, so an upgrade forces a reindex.
+    "fastembed>=0.9.1",
+    "onnxruntime>=1.32.0",
 ]
 
 [project.optional-dependencies]

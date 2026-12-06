@@ -380,6 +380,11 @@ class Config:
     QDRANT_API_KEY: str = _env("QDRANT_API_KEY")
     QDRANT_TIMEOUT_SECONDS: int = _env_int("QDRANT_TIMEOUT_SECONDS", 10)
     EMBEDDING_PROVIDER: str = _env("EMBEDDING_PROVIDER", "llm")
+    # EMBEDDING_PROVIDER=local: pinned ONNX weights, loaded offline and verified
+    # by SHA-256 (memory/embeddings.py). A relative path resolves from the project root.
+    LOCAL_EMBEDDING_BACKEND: str = _env("LOCAL_EMBEDDING_BACKEND", "fastembed")
+    LOCAL_EMBEDDING_PATH: str = _env("LOCAL_EMBEDDING_PATH", "models/all-MiniLM-L6-v2")
+    LOCAL_EMBEDDING_THREADS: int = _env_int("LOCAL_EMBEDDING_THREADS", 2)
     VECTOR_HEALTHCHECK_LIVE: bool = _env_bool("VECTOR_HEALTHCHECK_LIVE", False)
     # A saved entry's memories are indexed after the save commits; the worker's
     # repair sweep retries what failed and backfills what predates this.

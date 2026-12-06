@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
-import uuid
 from pathlib import Path
 from typing import Any, Optional
 
 from loguru import logger
 
 from thoughtpins.config import config
+from thoughtpins.memory.embeddings import DedicatedEncoder, EmbeddingUnavailable, validate_vectors
 from thoughtpins.memory.qdrant_schema import ensure_remote_tenant_index
+from thoughtpins.memory.vector_values import (
+    _cosine_sim,
+    _looks_like_dimension_error,
+    _qdrant_collection_name,
+    _qdrant_point_id,
+    _qdrant_vector_size,
+    _vector_dimension,
+)
 
-_QDRANT_ID_NAMESPACE = uuid.UUID("8dd1dce0-1de2-4bd0-9f70-8f21a2bdf8e2")
+_INDEX_MISMATCH = "Vector index does not match the embedding identity; run a controlled reindex"
 
 
 class VectorStore:
@@ -24,6 +32,10 @@ class VectorStore:
         self._collection_name = self._collection_base_name
         self._dimension = 384  # default for all-MiniLM-L6-v2
         self._qdrant_path: Path | None = None
+        # Set for EMBEDDING_PROVIDER=openai or local: a verified encoder whose
+        # identity names the collection and whose index is never resized in place.
+        self._encoder: DedicatedEncoder | None = None
+        self._semantic_identity = ""
 
     def initialize(self) -> None:
         mode = config.VECTOR_MODE
@@ -54,28 +66,18 @@ class VectorStore:
             logger.info("Using configured LLM embeddings (fallback-capable, dim={})", self._dimension)
             return
 
-        if provider == "openai":
-            self._embedding_model = "openai_api"
-            self._dimension = _openai_configured_embedding_dimension()
-            logger.info("Using configured hosted embeddings (dim={})", self._dimension)
+        if provider in {"openai", "local"}:
+            # No fallback to another model: an unavailable local encoder leaves
+            # search lexical and indexing to the repair sweep.
+            self._encoder = DedicatedEncoder(_embed_openai)
+            self._embedding_model = self._encoder
+            self._dimension = self._encoder.dimension
+            if self._encoder.identity != "unavailable":
+                self._semantic_identity = self._encoder.identity
+            logger.info(
+                "Using dedicated {} embeddings (dim={}, status={})", provider, self._dimension, self._encoder.reason
+            )
             return
-
-        if provider == "local":
-            # Use local sentence-transformers model
-            try:
-                from sentence_transformers import SentenceTransformer
-
-                self._embedding_model = SentenceTransformer("all-MiniLM-L6-v2")
-                dimension_reader = getattr(self._embedding_model, "get_embedding_dimension", None)
-                if dimension_reader is None:
-                    dimension_reader = self._embedding_model.get_sentence_embedding_dimension
-                self._dimension = int(dimension_reader())
-                logger.info("Loaded local embedding runtime (dim={})", self._dimension)
-                return
-            except Exception as e:
-                logger.warning(
-                    "Could not load local embedding runtime: {}. Falling back to configured embeddings.", str(e)[:160]
-                )
 
         # Fallback: configured OpenAI-compatible LLM embedding API
         self._embedding_model = "llm_api"
@@ -109,6 +111,8 @@ class VectorStore:
             else:
                 existing_size = _qdrant_vector_size(info)
                 if existing_size and existing_size != self._dimension:
+                    if self._encoder is not None:
+                        raise EmbeddingUnavailable(_INDEX_MISMATCH)
                     if config.is_production():
                         raise RuntimeError(
                             "Qdrant collection dimension does not match the configured embedding dimension; run a controlled reindex"
@@ -124,6 +128,8 @@ class VectorStore:
                     logger.debug("Qdrant collection '{}' already exists", self._collection_name)
             ensure_remote_tenant_index(self._backend, self._collection_name, remote=remote)
             logger.info("Qdrant {} vector store ready", "remote" if remote else "local")
+        except EmbeddingUnavailable:
+            raise
         except ImportError as exc:
             if remote or config.is_production():
                 raise RuntimeError("qdrant-client is required for the configured vector backend") from exc
@@ -172,7 +178,9 @@ class VectorStore:
         return sorted(names)
 
     def _set_qdrant_collection_for_dimension(self) -> None:
-        self._collection_name = _qdrant_collection_name(self._collection_base_name, self._dimension)
+        self._collection_name = _qdrant_collection_name(
+            self._collection_base_name, self._dimension, self._semantic_identity
+        )
 
     def _reset_qdrant_client(self) -> None:
         if self._qdrant_path is None:
@@ -218,6 +226,9 @@ class VectorStore:
     def _embed(self, texts: list[str]) -> list[list[float]]:
         """A provider failure raises. Substituting zero vectors would store memories
         as if indexed, so they are never retried, and turn a search into arbitrary hits."""
+        if self._encoder is not None:
+            return self._encoder.encode(texts)
+
         if self._embedding_model is None:
             return [[0.0] * self._dimension for _ in texts]
 
@@ -227,12 +238,7 @@ class VectorStore:
 
             return get_embeddings(texts)
 
-        if self._embedding_model == "openai_api":
-            return _embed_openai(texts)
-
-        # Local sentence-transformers model
-        embeddings = self._embedding_model.encode(texts, show_progress_bar=False)
-        return embeddings.tolist()
+        raise EmbeddingUnavailable("No embedding model is configured")
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         """Embed texts for storage. A provider failure raises."""
@@ -258,6 +264,9 @@ class VectorStore:
         if len(vectors) != len(ids):
             raise ValueError("vectors and ids must have the same length")
         self._sync_dimension_from_vectors(vectors)
+        if self._encoder is not None:
+            # Precomputed vectors are held to the encoder's contract too.
+            vectors = validate_vectors(vectors, len(ids), self._dimension)
         metadatas = [dict(item) for item in (metadata or [{}] * len(ids))]
 
         if hasattr(self, "_faiss_index"):
@@ -297,6 +306,8 @@ class VectorStore:
             except Exception as exc:
                 if not _looks_like_dimension_error(exc):
                     raise
+                if self._encoder is not None:
+                    raise EmbeddingUnavailable(_INDEX_MISMATCH) from None
                 actual_dim = _vector_dimension(vectors)
                 if actual_dim:
                     self._dimension = actual_dim
@@ -508,6 +519,8 @@ class VectorStore:
         if not actual_dim or actual_dim == self._dimension:
             return
 
+        if self._encoder is not None:
+            raise EmbeddingUnavailable(_INDEX_MISMATCH)
         previous_dim = self._dimension
         if config.is_production():
             raise RuntimeError(
@@ -575,56 +588,6 @@ def _close_qdrant_backend(backend: object | None) -> None:
         logger.debug("Qdrant backend close failed", exc_info=True)
 
 
-def _cosine_sim(a: list[float], b: list[float]) -> float:
-    dot = sum(x * y for x, y in zip(a, b, strict=True))
-    norm_a = sum(x * x for x in a) ** 0.5
-    norm_b = sum(x * x for x in b) ** 0.5
-    if norm_a == 0 or norm_b == 0:
-        return 0.0
-    return dot / (norm_a * norm_b)
-
-
-def _qdrant_point_id(external_id: str) -> str:
-    """Map app-level memory IDs to stable Qdrant-compatible UUID point IDs."""
-    return str(uuid.uuid5(_QDRANT_ID_NAMESPACE, external_id))
-
-
-def _qdrant_collection_name(base_name: str, dimension: int) -> str:
-    return f"{base_name}_{dimension}"
-
-
-def _qdrant_vector_size(collection_info) -> int | None:
-    try:
-        vectors = collection_info.config.params.vectors
-    except AttributeError:
-        return None
-    if isinstance(vectors, dict):
-        first = next(iter(vectors.values()), None)
-        return getattr(first, "size", None)
-    return getattr(vectors, "size", None)
-
-
-def _vector_dimension(vectors: list[list[float]]) -> int | None:
-    if not vectors or not vectors[0]:
-        return None
-    return len(vectors[0])
-
-
-def _looks_like_dimension_error(exc: Exception) -> bool:
-    message = str(exc).lower()
-    return any(fragment in message for fragment in ("dimension", "broadcast", "shape"))
-
-
-def _openai_configured_embedding_dimension() -> int:
-    configured = getattr(config, "OPENAI_EMBEDDING_DIMENSIONS", 1536)
-    if configured > 0:
-        return configured
-    model = getattr(config, "OPENAI_EMBEDDING_MODEL", "text-embedding-3-small")
-    if model == "text-embedding-3-large":
-        return 3072
-    return 1536
-
-
 def _openai_model_supports_dimensions(model: str) -> bool:
     return model.startswith("text-embedding-3")
 
@@ -681,8 +644,14 @@ def get_vector_store() -> VectorStore:
     if _vector_store is None:
         with _vs_lock:
             if _vector_store is None:
-                _vector_store = VectorStore()
-                _vector_store.initialize()
+                candidate = VectorStore()
+                try:
+                    candidate.initialize()
+                except Exception:
+                    # A local Qdrant client holds its storage lock until closed.
+                    candidate.close()
+                    raise
+                _vector_store = candidate
     return _vector_store
 
 
