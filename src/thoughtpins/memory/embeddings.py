@@ -95,6 +95,50 @@ def _hosted_endpoint() -> str:
     return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"), parts.query, ""))
 
 
+def _openai_model_supports_dimensions(model: str) -> bool:
+    return model.startswith("text-embedding-3")
+
+
+def embed_openai(texts: list[str]) -> list[list[float]]:
+    from openai import OpenAI
+
+    from thoughtpins.tenancy import get_current_tenant_id
+    from thoughtpins.usage import ensure_budget_available, record_llm_usage
+
+    if not getattr(config, "OPENAI_API_KEY", ""):
+        raise RuntimeError("OPENAI_API_KEY is required for EMBEDDING_PROVIDER=openai")
+
+    # This is a separate billed path from the LLM client's embed(); it must be
+    # metered here or hosted-embedding spend goes untracked entirely.
+    tenant_id = get_current_tenant_id()
+    ensure_budget_available(tenant_id)
+
+    client = OpenAI(
+        api_key=config.OPENAI_API_KEY,
+        base_url=config.OPENAI_BASE_URL,
+        timeout=max(5, config.LLM_TIMEOUT_SECONDS),
+        max_retries=max(0, config.LLM_MAX_RETRIES),
+    )
+    kwargs: dict[str, object] = {
+        "model": config.OPENAI_EMBEDDING_MODEL,
+        "input": texts,
+    }
+    dimensions = getattr(config, "OPENAI_EMBEDDING_DIMENSIONS", 1536)
+    if dimensions > 0 and _openai_model_supports_dimensions(config.OPENAI_EMBEDDING_MODEL):
+        kwargs["dimensions"] = dimensions
+    response = client.embeddings.create(**kwargs)
+    usage = getattr(response, "usage", None)
+    if usage is not None:
+        record_llm_usage(
+            user_id=tenant_id,
+            provider="openai",
+            model=getattr(response, "model", "") or config.OPENAI_EMBEDDING_MODEL,
+            operation="embedding",
+            prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
+        )
+    return [list(item.embedding) for item in response.data]
+
+
 def _hash_file(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
