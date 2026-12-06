@@ -30,6 +30,7 @@ from collections.abc import Callable
 from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit, urlunsplit
 
 from loguru import logger
 
@@ -86,6 +87,14 @@ def openai_embedding_dimension() -> int:
     return 1536
 
 
+def _hosted_endpoint() -> str:
+    """The base URL in one spelling, so services that differ only by case, a
+    trailing slash or an unset default still share an identity and a collection."""
+    raw = (config.OPENAI_BASE_URL or "").strip() or "https://api.openai.com/v1"
+    parts = urlsplit(raw)
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"), parts.query, ""))
+
+
 def _hash_file(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -118,7 +127,7 @@ class DedicatedEncoder:
             self.identity = _identity(
                 [
                     "dedicated-openai-v1",
-                    config.OPENAI_BASE_URL,
+                    _hosted_endpoint(),
                     config.OPENAI_EMBEDDING_MODEL,
                     self.dimension,
                     NORMALIZATION,
@@ -187,13 +196,15 @@ class DedicatedEncoder:
             return []
         if self._offline_only and self._provider != "local":
             raise EmbeddingUnavailable("Offline local encoder required")
+        if self._provider != "openai" and self._model is None:
+            # Unavailable from the start: keep the reason that says why.
+            raise EmbeddingUnavailable("Dedicated embeddings unavailable")
         try:
             if self._provider == "openai":
                 values: Any = self._hosted(texts)
-            elif self._model is not None:
-                values = [vector.tolist() for vector in self._model.embed(texts, batch_size=16, parallel=None)]
             else:
-                raise EmbeddingUnavailable("Dedicated embeddings unavailable")
+                assert self._model is not None
+                values = [vector.tolist() for vector in self._model.embed(texts, batch_size=16, parallel=None)]
             values = validate_vectors(values, len(texts), self.dimension)
         except UsageBudgetExceeded:
             # A budget pause is not a provider failure; callers wait instead of retrying.

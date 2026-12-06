@@ -144,6 +144,31 @@ def test_verified_files_whose_runtime_fails_lend_no_identity(provider, monkeypat
     assert (encoder.available, encoder.reason, encoder.identity) == (False, "local_encoder_unavailable", "unavailable")
 
 
+def test_an_unavailable_encoder_keeps_its_reason_after_use(provider, tmp_path):
+    from thoughtpins.memory.embeddings import DedicatedEncoder, EmbeddingUnavailable
+
+    provider("local", LOCAL_EMBEDDING_PATH=str(tmp_path / "absent"))
+    encoder = DedicatedEncoder(_refuse_hosted)
+    with pytest.raises(EmbeddingUnavailable):
+        encoder.encode(["a search"])
+    # Health must still say why, not that one embed failed.
+    assert encoder.status()["reason"] == "local_encoder_unavailable"
+
+
+def test_equivalent_base_urls_share_one_hosted_identity(provider):
+    from thoughtpins.memory.embeddings import DedicatedEncoder
+
+    identities = set()
+    for url in ("https://api.openai.com/v1", "https://API.openai.com/v1/", ""):
+        provider("openai", OPENAI_BASE_URL=url)
+        identities.add(DedicatedEncoder(_refuse_hosted).identity)
+    # An api service and a worker that spell the same endpoint differently must
+    # still search the collection the other one fills.
+    assert len(identities) == 1
+    provider("openai", OPENAI_BASE_URL="https://proxy.example.invalid/v1")
+    assert DedicatedEncoder(_refuse_hosted).identity not in identities
+
+
 def test_an_unsupported_backend_or_missing_directory_is_unavailable(provider, tmp_path):
     from thoughtpins.memory.embeddings import DedicatedEncoder
 

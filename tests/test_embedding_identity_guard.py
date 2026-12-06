@@ -119,7 +119,8 @@ def test_an_incompatible_index_is_refused_and_the_store_is_closed(hosted, tmp_pa
     client.close()
 
     vector_store.close_vector_store()
-    with pytest.raises(EmbeddingUnavailable, match="controlled reindex"):
+    # The error names the collection and the remedy; nothing is resized.
+    with pytest.raises(EmbeddingUnavailable, match=f"'{name}' is incompatible"):
         vector_store.get_vector_store()
     # The failed store released local Qdrant's storage lock instead of leaking it.
     QdrantClient(path=str(tmp_path / "qdrant")).close()
@@ -131,7 +132,7 @@ def test_vectors_of_another_shape_are_refused_not_resized(hosted):
 
     store = _store()
     try:
-        with pytest.raises(EmbeddingUnavailable, match="controlled reindex"):
+        with pytest.raises(EmbeddingUnavailable, match="nothing was written"):
             store.add(["memory"], ["text"], [{"user_id": "owner"}], vectors=[[1.0, 0.0, 0.0, 0.0]])
         with pytest.raises(EmbeddingUnavailable):
             store.add(["memory"], ["text"], [{"user_id": "owner"}], vectors=[[0.0, 0.0, 0.0]])
@@ -192,13 +193,55 @@ def test_a_collection_created_first_by_another_process_is_validated_and_used(hos
         store.close()
 
 
-def test_chroma_refuses_a_dedicated_encoder(hosted):
+class _FakeChromaCollection:
+    def __init__(self) -> None:
+        self.records: dict[str, list[float]] = {"from-an-earlier-encoder": [1.0, 0.0, 0.0]}
+
+    def add(self, ids, embeddings, documents, metadatas):
+        raise AssertionError("nothing may be written")
+
+    def query(self, **kwargs):
+        raise AssertionError("an unversioned collection must not be searched")
+
+    def get(self, ids, include):
+        return {"ids": [i for i in ids if i in self.records]}
+
+    def delete(self, ids):
+        for record_id in ids:
+            self.records.pop(record_id, None)
+
+    def count(self) -> int:
+        return len(self.records)
+
+
+def test_chroma_keeps_deletion_but_refuses_dense_use_for_a_dedicated_encoder(hosted, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
     from thoughtpins.memory.embeddings import EmbeddingUnavailable
 
-    # Chroma has one unversioned collection: a changed encoder would serve old vectors.
+    collection = _FakeChromaCollection()
+    client = SimpleNamespace(get_or_create_collection=lambda name: collection)
+    monkeypatch.setitem(sys.modules, "chromadb", SimpleNamespace(PersistentClient=lambda path: client))
     hosted["configure"](VECTOR_MODE="chroma")
-    with pytest.raises(EmbeddingUnavailable, match="qdrant_local"):
-        _store()
+
+    # Chroma keeps one unversioned collection, so it cannot keep this encoder's
+    # vectors apart from an earlier one's: no dense reads or writes.
+    store = _store()
+    with pytest.raises(EmbeddingUnavailable, match="not chroma"):
+        store.add(["new"], ["text"], [{"user_id": "owner"}])
+    assert store.search("text", user_id="owner") == []
+    assert store.missing_ids(["from-an-earlier-encoder"]) == ["from-an-earlier-encoder"]
+    assert (store.embedding_status()["dense"], store.embedding_status()["reason"]) == (
+        "unavailable",
+        "unscoped_backend",
+    )
+    with pytest.raises(EmbeddingUnavailable):
+        store.reset()
+    assert hosted["calls"] == 0
+    # Account and entry deletion still reach the text the collection holds.
+    store.delete(["from-an-earlier-encoder"])
+    assert collection.count() == 0
 
 
 def test_an_unverified_local_encoder_writes_nothing_and_reports_everything_missing(hosted, tmp_path):
@@ -232,6 +275,28 @@ def test_an_unverified_local_encoder_writes_nothing_and_reports_everything_missi
         # Deletion still reaches every generation: account erasure must not wait on the model.
         store.delete(["legacy"])
         assert store.count() == 0
+    finally:
+        store.close()
+
+
+def test_a_reset_is_refused_while_the_local_encoder_is_unavailable(hosted, tmp_path):
+    from thoughtpins.memory.embeddings import EmbeddingUnavailable
+
+    store = _store()
+    try:
+        store.add(["memory"], ["Walked the harbour market"], [{"user_id": "owner"}])
+        good = store._collection_name
+    finally:
+        store.close()
+
+    hosted["configure"](EMBEDDING_PROVIDER="local", LOCAL_EMBEDDING_PATH=str(tmp_path / "absent"))
+    store = _store()
+    try:
+        # A rebuild could index nothing, so clearing first would only destroy the good index.
+        with pytest.raises(EmbeddingUnavailable):
+            store.reset()
+        backend = store._require_object_backend()
+        assert backend.count(collection_name=good).count == 1
     finally:
         store.close()
 
