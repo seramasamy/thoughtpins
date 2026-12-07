@@ -1,9 +1,7 @@
-"""Our own benchmarks don't get to cheat.
+"""A benchmark measures retrieval, not an accident of how it was taken.
 
-Two checks that a measurement reflects retrieval, not an accident of how it
-was taken: a re-rank from recorded signals keeps full precision, and the
-public-domain evaluator's candidate order cannot depend on where the target
-sits.
+A re-rank from recorded signals keeps full precision, and the public-domain
+evaluator's candidate order cannot depend on where the target sits.
 """
 
 from __future__ import annotations

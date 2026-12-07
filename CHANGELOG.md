@@ -96,7 +96,7 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
     intermittently failed contrast in CI. In a reproduction with stretched
     transitions, 85 were running at the moment the old check scanned, and
     none are now.
-- Our own benchmarks no longer get to cheat.
+- Retrieval measurement: two corrections and one documented limit.
   - **The public-domain evaluator leaked the answer's position.** It placed
     each target first in its candidate pool and passed that position to the
     ranker as a retrieval rank. Pools are now ranked by BM25 over the pool
