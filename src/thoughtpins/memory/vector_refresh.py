@@ -19,16 +19,12 @@ def refresh_vectors_after_removed_memories(
 ) -> None:
     """Drop vectors for removed memories and re-add any that were restored."""
     try:
+        from thoughtpins.memory.entry_vectors import index_owned_memories
         from thoughtpins.memory.vector_store import get_vector_store
 
-        vector_store = get_vector_store()
         if memory_ids:
-            vector_store.delete(memory_ids)
-        if restored_memories:
-            vector_store.add(
-                [memory.id for memory in restored_memories],
-                [memory.text for memory in restored_memories],
-                [{"user_id": memory.user_id} for memory in restored_memories],
-            )
+            get_vector_store().delete(memory_ids)
+        # As a save is indexed: under the account lock, so account deletion wins.
+        index_owned_memories((memory.id, memory.user_id) for memory in restored_memories)
     except Exception as exc:
         logger.warning("Vector refresh failed after entry rewrite {} ({})", entry_id, type(exc).__name__)

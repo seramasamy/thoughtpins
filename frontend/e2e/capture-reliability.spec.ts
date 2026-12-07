@@ -1,6 +1,7 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { installMockApi } from "./mockApi";
+import { settleTransitions } from "./settle";
 import { installVoiceFixture } from "./voiceFixture";
 
 const file = { name: "synthetic-note.pdf", mimeType: "application/pdf", buffer: Buffer.from("synthetic fixture") };
@@ -106,6 +107,7 @@ for (const width of [320, 390, 834, 1440]) {
     await expect(review.getByRole("button", { name: "Save recording" })).toBeInViewport();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(1);
+    await settleTransitions(page);
     const accessibility = await new AxeBuilder({ page }).include(".voice-draft").analyze();
     expect(accessibility.violations.filter(v => ["serious", "critical"].includes(v.impact || ""))).toEqual([]);
     await page.screenshot({ path: testInfo.outputPath(`voice-review-${width}.png`) });

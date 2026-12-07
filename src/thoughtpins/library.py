@@ -571,15 +571,10 @@ def _index_worker_loop() -> None:
 def _index_document_memory_payloads(payload: IndexPayload) -> None:
     if not payload:
         return
-    try:
-        from thoughtpins.memory.vector_store import get_vector_store
+    from thoughtpins.memory.entry_vectors import index_owned_memories
 
-        ids = [memory_id for memory_id, _, _ in payload]
-        texts = [text for _, text, _ in payload]
-        metadata = [{"user_id": user_id} for _, _, user_id in payload]
-        get_vector_store().add(ids, texts, metadata)
-    except Exception as exc:
-        logger.warning("Document memory vector indexing failed ({})", type(exc).__name__)
+    # As a save is indexed: under the account lock, so account deletion wins.
+    index_owned_memories((memory_id, user_id) for memory_id, _, user_id in payload)
 
 
 def _extract_document_graph(

@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { installMockApi } from "./mockApi";
+import { settleTransitions } from "./settle";
 
 async function signIn(page: Page) {
   await page.getByLabel("Email or phone").fill("fictional-reader@example.com");
@@ -40,6 +41,7 @@ for (const colorScheme of ["dark", "light"] as const) {
       await page.evaluate(async () => {
         await Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => undefined)));
       });
+      await settleTransitions(page);
       const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
       expect(results.violations.filter(v => v.impact === "serious" || v.impact === "critical")).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);

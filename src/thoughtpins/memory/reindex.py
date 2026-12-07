@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable
+from typing import Iterable, TypeVar
 
 from loguru import logger
 from sqlalchemy.orm import Session
@@ -12,6 +12,9 @@ from thoughtpins.db import Memory, RawEntry
 from thoughtpins.memory.entry_vectors import vector_metadata
 from thoughtpins.memory.vector_store import get_vector_store
 from thoughtpins.store import get_session
+from thoughtpins.users import lock_active_user_for_write
+
+_Item = TypeVar("_Item")
 
 
 @dataclass
@@ -71,12 +74,14 @@ def reindex_vectors(
             vector_store.delete(ids)
             stats.deleted_existing = len(ids)
 
-        for batch in _batched(memories, batch_size):
-            batch_ids = [memory.id for memory in batch]
-            texts = [memory.text for memory in batch]
-            metadata = [vector_metadata(memory) for memory in batch]
-            vector_store.add(batch_ids, texts, metadata)
-            stats.indexed += len(batch)
+        # Read everything first: each owner's write commits, which expires ORM rows.
+        rows = [(memory.user_id, memory.id, memory.text, vector_metadata(memory)) for memory in memories]
+        for batch in _batched(rows, batch_size):
+            owners: dict[str, list[tuple[str, str, dict]]] = {}
+            for owner, memory_id, text, metadata in batch:
+                owners.setdefault(owner, []).append((memory_id, text, metadata))
+            for owner, owned in owners.items():
+                stats.indexed += _write_for_owner(session, vector_store, owner, owned)
             stats.batches += 1
 
         logger.info(
@@ -91,6 +96,29 @@ def reindex_vectors(
     finally:
         if owned_session:
             session.close()
+
+
+def _write_for_owner(session: Session, vector_store, user_id: str, owned: list[tuple[str, str, dict]]) -> int:
+    """Write one account's vectors as a save does; return how many remain.
+
+    The account-row share lock holds account deletion off during the write, and
+    the liveness check after it removes vectors for memories deleted meanwhile,
+    since a vector's payload holds its memory's text.
+    """
+    ids = [memory_id for memory_id, _, _ in owned]
+    try:
+        lock_active_user_for_write(session, user_id)
+    except ValueError:
+        session.rollback()  # The account is being deleted, with its vectors.
+        return 0
+    vector_store.add(ids, [text for _, text, _ in owned], [metadata for _, _, metadata in owned])
+    session.commit()
+    live = {row[0] for row in session.query(Memory.id).filter(Memory.id.in_(ids), Memory.valid_to.is_(None))}
+    session.rollback()
+    vanished = [memory_id for memory_id in ids if memory_id not in live]
+    if vanished:
+        vector_store.delete(vanished)
+    return len(ids) - len(vanished)
 
 
 def _memory_query(session: Session, *, user_id: str | None, include_private: bool):
@@ -110,6 +138,6 @@ def _memory_query(session: Session, *, user_id: str | None, include_private: boo
     return query
 
 
-def _batched(items: list[Memory], batch_size: int) -> Iterable[list[Memory]]:
+def _batched(items: list[_Item], batch_size: int) -> Iterable[list[_Item]]:
     for start in range(0, len(items), batch_size):
         yield items[start : start + batch_size]

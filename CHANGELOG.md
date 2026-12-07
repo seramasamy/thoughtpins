@@ -79,6 +79,23 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
 
 ### Fixed
 
+- Findings from the encoder-hardening reviews, closed.
+  - **Every vector write now loses the race with account deletion.**
+    Document indexing, corrections, restored memories and the Telegram undo
+    wrote vectors without the account-row lock that saves take. A write that
+    landed after the account was deleted left memory text that nothing would
+    ever purge. They now index the way saves do: live rows only, under the
+    lock, checked again after the write.
+  - **The reindex tool** takes the lock per account, and removes vectors for
+    memories deleted while it ran.
+  - **A local Qdrant store that fails to start** now closes its client before
+    falling back to the in-memory index. That releases the storage lock for
+    the next process.
+  - **The browser accessibility checks** now wait until no CSS transition is
+    running before axe reads colours. A colour change still in flight
+    intermittently failed contrast in CI. In a reproduction with stretched
+    transitions, 85 were running at the moment the old check scanned, and
+    none are now.
 - Our own benchmarks no longer get to cheat.
   - **The public-domain evaluator leaked the answer's position.** It placed
     each target first in its candidate pool and passed that position to the

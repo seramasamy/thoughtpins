@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
 import { installMockApi } from "./mockApi";
+import { settleTransitions } from "./settle";
 
 for (const appearance of ["light", "dark"] as const) {
   for (const width of [320, 390, 834, 1440]) {
@@ -20,6 +21,7 @@ for (const appearance of ["light", "dark"] as const) {
         await nav.getByRole("button", { name, exact: true }).click();
         await expect(page.getByRole("heading", { name, level: 1, exact: true })).toBeVisible();
         await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+        await settleTransitions(page);
         const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
         expect(result.violations.filter(v => v.impact === "serious" || v.impact === "critical"), JSON.stringify(result.violations)).toEqual([]);
       }

@@ -256,20 +256,7 @@ async def cmd_undo(update, context) -> None:
         session.delete(entry)
         session.commit()
 
-        try:
-            from thoughtpins.memory.vector_store import get_vector_store
-
-            vector_store = get_vector_store()
-            if memory_ids:
-                vector_store.delete(memory_ids)
-            if restored_memories:
-                vector_store.add(
-                    [memory.id for memory in restored_memories],
-                    [memory.text for memory in restored_memories],
-                    [{"user_id": memory.user_id} for memory in restored_memories],
-                )
-        except Exception as exc:
-            logger.warning("Undo vector refresh failed for entry {} ({})", entry_id, type(exc).__name__)
+        _refresh_vectors_after_removed_memories(memory_ids, restored_memories, entry_id)
 
         restored = f"\nRestored {len(restored_memories)} superseded memory record(s)." if restored_memories else ""
         await update.message.reply_text(f"Undid latest saved item {entry_id[:10]}.\nPreview: {preview}{restored}")

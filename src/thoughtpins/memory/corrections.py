@@ -264,18 +264,11 @@ def _refresh_correction_vectors(session: Session, result: CorrectionResult) -> N
         vector_store = get_vector_store()
         if result.superseded_memory_ids:
             vector_store.delete(result.superseded_memory_ids)
-        correction_memories = (
-            session.query(Memory)
-            .filter(Memory.id.in_(result.correction_memory_ids))
-            .order_by(Memory.created_at_utc.asc())
-            .all()
-        )
-        if correction_memories:
-            vector_store.add(
-                [memory.id for memory in correction_memories],
-                [memory.text for memory in correction_memories],
-                [{"user_id": memory.user_id} for memory in correction_memories],
-            )
+        if result.correction_memory_ids:
+            from thoughtpins.memory.entry_vectors import index_owned_memories
+
+            owned = session.query(Memory.id, Memory.user_id).filter(Memory.id.in_(result.correction_memory_ids))
+            index_owned_memories((memory_id, user_id) for memory_id, user_id in owned.all())
     except Exception as exc:
         logger.warning("Correction vector refresh failed ({})", type(exc).__name__)
 

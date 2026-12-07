@@ -156,6 +156,9 @@ class VectorStore:
             if remote or config.is_production():
                 raise RuntimeError("Configured Qdrant backend could not be initialized") from e
             logger.error("Qdrant init failed: {}. Falling back to FAISS.", e)
+            # Release local storage's lock, or the next process to open it falls back too.
+            _close_qdrant_backend(self._backend)
+            self._backend = None
             self._init_faiss()
 
     def _incompatible_collection(self, problem: str) -> EmbeddingUnavailable:

@@ -1,6 +1,7 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { installMockApi } from "./mockApi";
+import { settleTransitions } from "./settle";
 
 /**
  * Every shipping iOS size the app has to survive, driven through WebKit.
@@ -165,6 +166,7 @@ for (const device of devices) {
 
     test(`has no serious accessibility violations at ${device.width}x${device.height}`, async ({ page }) => {
       await bootApp(page, device.width, device.height);
+      await settleTransitions(page);
       const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
       const serious = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
       expect(

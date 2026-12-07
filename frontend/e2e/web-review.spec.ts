@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { installMockApi } from "./mockApi";
+import { settleTransitions } from "./settle";
 
 const screenshotDir = path.resolve(process.cwd(), "..", "reports", "web-smoke");
 const proofManifestPath = path.join(screenshotDir, "web-proof-manifest.json");
@@ -725,6 +726,7 @@ test.describe("Thought Pins web review smoke", () => {
     await page.goto("/app/");
     await expect(page.getByRole("heading", { level: 1, name: "Chat", exact: true })).toBeVisible();
 
+    await settleTransitions(page);
     const results = await new AxeBuilder({ page })
       .include("body")
       .withTags(["wcag2a", "wcag2aa"])
@@ -742,6 +744,7 @@ test.describe("Thought Pins web review smoke", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Chat", exact: true })).toBeVisible();
     await expect(page.getByLabel("Message Thought Pins")).toBeVisible();
     await expectNoHorizontalOverflow(page);
+    await settleTransitions(page);
     const results = await new AxeBuilder({ page }).include("body").withTags(["wcag2a", "wcag2aa"]).analyze();
     const serious = results.violations.filter((violation) => violation.impact === "critical" || violation.impact === "serious");
     expect(serious, JSON.stringify(serious, null, 2)).toEqual([]);

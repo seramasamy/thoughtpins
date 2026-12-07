@@ -21,6 +21,7 @@ A vector's payload holds its memory's text, so deletion must win every race:
 from __future__ import annotations
 
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -87,6 +88,34 @@ def index_entry_vectors(entry_id: str, user_id: str) -> int:
         logger.warning(
             "Vector indexing failed for entry {} ({}); the repair sweep will retry", entry_id, type(exc).__name__
         )
+    finally:
+        session.close()
+    return 0
+
+
+def index_owned_memories(owned: Iterable[tuple[str, str]]) -> int:
+    """Index ``(memory_id, user_id)`` pairs the way a save is indexed. Never raises.
+
+    Per account: live rows only, written under the account-row lock and checked
+    again afterwards, so the write loses every race with deletion. Failures are
+    left to the repair sweep.
+    """
+    by_owner: dict[str, list[str]] = {}
+    for memory_id, user_id in owned:
+        by_owner.setdefault(user_id, []).append(memory_id)
+    return sum(_index_owned(user_id, memory_ids) for user_id, memory_ids in by_owner.items())
+
+
+def _index_owned(user_id: str, memory_ids: list[str]) -> int:
+    session = get_session()
+    try:
+        with tenant_context(user_id):
+            memories = _live_memories(session, user_id).filter(Memory.id.in_(memory_ids)).all()
+            return _index_memories(session, user_id, memories)
+    except UsageBudgetExceeded:
+        logger.info("Vector indexing paused by the usage budget; the repair sweep will retry")
+    except Exception as exc:
+        logger.warning("Vector indexing failed ({}); the repair sweep will retry", type(exc).__name__)
     finally:
         session.close()
     return 0

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installMockApi } from "./mockApi";
+import { settleTransitions } from "./settle";
 import { AxeBuilder } from "@axe-core/playwright";
 
 async function boot(page: Page) {
@@ -175,6 +176,7 @@ for (const appearance of ["light", "dark"] as const) {
         expect(Math.round((box?.width || 0) * 100) / 100).toBeGreaterThanOrEqual(44);
         expect(Math.round((box?.height || 0) * 100) / 100).toBeGreaterThanOrEqual(44);
         await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+        await settleTransitions(page);
         const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
         expect(result.violations, JSON.stringify(result.violations)).toEqual([]);
         await testInfo.attach(`${mode}-${appearance}-${width}`, { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
