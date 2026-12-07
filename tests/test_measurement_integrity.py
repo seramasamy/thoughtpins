@@ -1,22 +1,16 @@
 """Our own benchmarks don't get to cheat.
 
-Three checks that a measurement reflects retrieval, not an accident of how it
-was taken: a re-rank from recorded signals keeps full precision; the
+Two checks that a measurement reflects retrieval, not an accident of how it
+was taken: a re-rank from recorded signals keeps full precision, and the
 public-domain evaluator's candidate order cannot depend on where the target
-sits; and benchmark BM25 scores are bit-identical under any hash seed.
+sits.
 """
 
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
 from datetime import date
-from pathlib import Path
 
 from thoughtpins.memory.search_types import SearchResult
-
-SRC = Path(__file__).resolve().parents[1] / "src"
 
 
 def _candidate(memory_id: str, base: float) -> SearchResult:
@@ -99,17 +93,3 @@ def test_the_public_domain_pool_order_does_not_depend_on_the_target():
     # A target with none of the query's words is not handed rank 1 for being the target.
     unrelated = _candidate_pool(passages, 3, size=len(passages))
     assert next(r for r in unrelated if r.memory_id == "book:103").source_ranks["public_domain_lexical"] != 1
-
-
-def test_benchmark_bm25_scores_are_bit_identical_under_any_hash_seed():
-    code = (
-        "from thoughtpins.memory.benchmark_retrieval import rank_documents_bm25;"
-        "docs=['the harbour market at dawn with copper lanterns','priya planned the launch near the harbour',"
-        "'copper budget review and quarterly report','lanterns market harbour launch priya copper dawn'];"
-        "print(repr(rank_documents_bm25('harbour copper lanterns launch priya dawn market', docs)))"
-    )
-    outputs = set()
-    for seed in range(6):
-        env = {**os.environ, "PYTHONHASHSEED": str(seed), "PYTHONPATH": str(SRC)}
-        outputs.add(subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True).stdout)
-    assert len(outputs) == 1, outputs

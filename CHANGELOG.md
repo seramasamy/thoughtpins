@@ -92,11 +92,13 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
     could flip with input order. `ranking_signals` now keeps a full-precision
     `base_exact` for replay, and signals recorded earlier still replay from
     `base`.
-  - **Benchmark BM25 summed term scores in set order,** so the last bit of
-    LongMemEval base scores depended on the process's hash seed. Rankings
-    never did. Scores are now bit-identical under any seed. Rankings and
-    reports across LongMemEval, LitBank and the social benchmark are
-    unchanged.
+  - **A known limit, left in place:** benchmark BM25 sums term scores in
+    set order. The last bit of a LongMemEval base score can therefore change
+    with the process's hash seed (436 of 12,493 in a 120-case probe).
+    Rankings and reports do not change. The code is a pinned input of the
+    published study, so it stays byte-identical, and
+    `scripts/ranking_fingerprint.py` says to fix `PYTHONHASHSEED` when
+    comparing score bits.
 
 - "Continue with Google" works for everyone. The button opened Google One Tap,
   which Google and browsers skip when the visitor is not already signed in to

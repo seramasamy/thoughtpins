@@ -120,8 +120,7 @@ def _bm25(tokens: list[str], query_terms: set[str], idf: dict[str, float], avera
     b = 0.75
     length_ratio = len(tokens) / max(1.0, average_length)
     score = 0.0
-    # Sorted: summing in set order made the last bit depend on the hash seed.
-    for term in sorted(query_terms):
+    for term in query_terms:
         frequency = frequencies.get(term, 0)
         if not frequency:
             continue

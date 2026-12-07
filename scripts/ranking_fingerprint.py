@@ -7,9 +7,13 @@ partitions), LitBank (all partitions) and the synthetic social benchmark is
 hashed, along with each harness's report. Each rerank call is timed as well.
 
 Compare two trees by pointing ``--src`` at each (for example a ``git archive``
-of the base commit), and alternate the runs so machine drift affects both:
+of the base commit), and alternate the runs so machine drift affects both.
+Fix ``PYTHONHASHSEED`` (any value) for every run: benchmark BM25 sums in set
+order, so the last bit of some scores follows the hash seed. Rankings and
+reports do not; that code is a pinned input of the published study.
 
     python scripts/prepare_memory_benchmarks.py
+    export PYTHONHASHSEED=0
     python scripts/ranking_fingerprint.py --src /tmp/base/src --output reports/base-1.json
     python scripts/ranking_fingerprint.py --output reports/head-1.json
 """
