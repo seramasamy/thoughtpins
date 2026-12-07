@@ -20,6 +20,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from thoughtpins.memory.benchmark_retrieval import rank_documents_bm25
 from thoughtpins.memory.ranking import rerank_results
 from thoughtpins.memory.search_types import SearchResult
 
@@ -385,9 +386,9 @@ def _distinctive_terms(paragraph: str, *, excluded: set[str]) -> list[str]:
 
 
 def _candidate_pool(passages: list[SocialPassage], target_index: int, *, size: int) -> list[SearchResult]:
-    target = passages[target_index]
     if not passages:
         return []
+    target = passages[target_index]
     indices = [target_index]
     offset = 1
     while len(indices) < min(size, len(passages)):
@@ -395,10 +396,15 @@ def _candidate_pool(passages: list[SocialPassage], target_index: int, *, size: i
         if candidate_index not in indices:
             indices.append(candidate_index)
         offset += 1
+    # The target was inserted first, and that position used to become its
+    # retrieval rank. Rank the pool as a retriever would, from the texts alone:
+    # members in book order, then BM25 against the query.
+    members = sorted(indices, key=lambda index: (passages[index].book.book_id, passages[index].content_sha256))
+    ranked = rank_documents_bm25(target.query, [passages[index].text for index in members])
     query_tokens = {token.casefold() for token in _TOKEN_RE.findall(target.query)}
     results: list[SearchResult] = []
-    for rank, index in enumerate(indices, start=1):
-        passage = passages[index]
+    for rank, (position, _score) in enumerate(ranked, start=1):
+        passage = passages[members[position]]
         text_tokens = {token.casefold() for token in _TOKEN_RE.findall(passage.text)}
         overlap = len(query_tokens & text_tokens) / max(1, len(query_tokens))
         base = min(0.92, 0.18 + (0.72 * overlap))

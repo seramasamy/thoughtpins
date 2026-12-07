@@ -83,7 +83,7 @@ three abstention questions. Use the corrected replay below for comparisons.
 | LongMemEval | 46 | Recall@5 / Recall@10 | 1.0000 | 1.0000 |
 | LitBank, all speakers | 25 | Recall@1 / MRR | n/a | 1.0000 |
 | LitBank, minor speakers | 16 | Recall@1 / MRR | n/a | 1.0000 |
-| Project Gutenberg | 300 books | Recall@1 / MRR | n/a | 1.0000 |
+| Project Gutenberg | 300 books | Recall@1 / MRR | n/a | 1.0000 (superseded; see below) |
 
 ### Corrected retrieval metrics
 
@@ -128,6 +128,16 @@ catalog attempts, including 182 first-person-dominant passages. Its generated
 queries retain source attribution and are useful as a large regression sweep;
 because answers are derived from the same held-out passages, this is not an
 independently labeled quality estimate.
+
+The July evaluator leaked the answer's position. It placed each target first in
+its 24-passage pool and passed that position to the ranker as a retrieval rank.
+On 2026-12-07 the corrected evaluator re-ran the same 300 books, ranking each
+pool by BM25 over the pool texts instead:
+- Recall@1 is 0.9933 (298/300) and MRR 0.9967;
+- Recall@5, Recall@10 and attribution retention stay at 1.0000;
+- the two targets the position had lifted now rank second.
+
+These supersede the July Project Gutenberg figures.
 
 The first holdout read occurred after the initial `social-episodic-v2`
 calibration. A later regression test required a stricter importance gate and a

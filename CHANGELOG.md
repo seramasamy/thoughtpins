@@ -79,6 +79,25 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
 
 ### Fixed
 
+- Our own benchmarks no longer get to cheat.
+  - **The public-domain evaluator leaked the answer's position.** It placed
+    each target first in its candidate pool and passed that position to the
+    ranker as a retrieval rank. Pools are now ranked by BM25 over the pool
+    texts. On the same 300 Project Gutenberg books, Recall@1 is 0.993
+    (298/300) and MRR 0.997, down from 1.000. Recall@5, Recall@10 and
+    attribution retention stay at 1.000. These supersede the July figures,
+    and the architecture docs say so.
+  - **A rerank from recorded signals used the 4-decimal display value of
+    each base score.** Near-equal bases then replayed as a tie, and the order
+    could flip with input order. `ranking_signals` now keeps a full-precision
+    `base_exact` for replay, and signals recorded earlier still replay from
+    `base`.
+  - **Benchmark BM25 summed term scores in set order,** so the last bit of
+    LongMemEval base scores depended on the process's hash seed. Rankings
+    never did. Scores are now bit-identical under any seed. Rankings and
+    reports across LongMemEval, LitBank and the social benchmark are
+    unchanged.
+
 - "Continue with Google" works for everyone. The button opened Google One Tap,
   which Google and browsers skip when the visitor is not already signed in to
   Google in that browser, dismissed it recently, or blocks third-party cookies.

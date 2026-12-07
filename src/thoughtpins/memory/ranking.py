@@ -286,12 +286,15 @@ def _is_textually_redundant(candidates: list[SearchResult]) -> bool:
 def clone_candidates_for_rerank(results: list[SearchResult]) -> list[SearchResult]:
     """Clone scored candidates and restore their pre-fusion score.
 
-    ``search`` records the bounded channel score as ``ranking_signals.base``.
+    ``search`` records the bounded channel score in ``ranking_signals``.
     Replaying from that value avoids compounding one ranking policy on another.
+    The full-precision ``base_exact`` is read first: ``base`` is rounded for
+    display, and bases that round alike would otherwise replay as a tie.
     """
     clones: list[SearchResult] = []
     for result in results:
-        base = float(result.ranking_signals.get("base", result.score))
+        signals = result.ranking_signals
+        base = float(signals.get("base_exact", signals.get("base", result.score)))
         clones.append(
             replace(
                 result,
@@ -439,6 +442,8 @@ def _calibrated_score(
         "policy_adaptive_diversity": float(policy.adaptive_diversity),
         "policy_narrative_coverage": float(policy.narrative_coverage),
         "final": round(score, 4),
+        # Unrounded, for replay; the rounded values above are for display.
+        "base_exact": base,
     }
     return score
 

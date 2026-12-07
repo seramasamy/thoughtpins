@@ -73,10 +73,17 @@ queries. Current results are 1.000 for Recall@10, nDCG@10, mean reciprocal rank,
 MAP@10, evidence coverage, and worst-case nDCG@10.
 
 The public-domain harness uses the official Project Gutenberg offline catalog
-instead of crawling catalog pages. On 2026-07-21 its final replay evaluated 300
-item-header-validated books from 306 attempts. Of those, 182 passages were
-first-person dominant. Results were 1.000 Recall@1, Recall@5, Recall@10, MRR,
-and attribution retention. Text caches live only in ignored `.tmp/` storage;
+instead of crawling catalog pages. On 2026-12-07 it evaluated 300
+item-header-validated books from 306 attempts, the same set as its 2026-07-21
+run. Of those, 182 passages were first-person dominant.
+- Recall@1 was 0.993 (298/300).
+- Recall@5 and Recall@10 were 1.000.
+- MRR was 0.997.
+- Attribution retention was 1.000.
+
+These supersede the July run's 1.000 throughout. That evaluator put each
+target first in its candidate pool and passed the position to the ranker as a
+retrieval rank; the pool is now ranked by BM25 over the pool texts. Text caches live only in ignored `.tmp/` storage;
 product memory and user vaults are untouched.
 
 The contemporary benchmark generates adversarial, original scenes across 16
