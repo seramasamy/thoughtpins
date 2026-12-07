@@ -287,9 +287,10 @@ def _purge_user_files(session: Session, user_id: str, user: User | None) -> None
 def delete_user_data(session: Session, user_id: str) -> dict[str, int]:
     """Delete all user-owned data and deactivate the user account.
 
-    Backups are the one deliberate exception: the daily archive rotation keeps
-    up to 14 zips, so deleted content ages out of backups within 14 days
-    rather than immediately.
+    Backups are the one deliberate exception where they exist: on a local or
+    self-hosted install the daily archive keeps up to 14 zips, so deleted
+    content ages out of them within 14 days. A shared deployment keeps none
+    (server._file_backups_enabled).
     """
     from thoughtpins.voice_archive import delete_voice_archive
 

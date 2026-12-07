@@ -23,6 +23,18 @@ from thoughtpins.startup_recovery import recover_orphaned_entries as _recover_or
 from thoughtpins.store import init_db
 
 
+def _file_backups_enabled() -> bool:
+    """Whether the daily ZIP of local stores protects anything here.
+
+    It copies the local data, vault and vector folders. A shared deployment
+    keeps its records in PostgreSQL and rebuilds the container on every deploy,
+    so the archive would hold no database rows, would not survive a redeploy,
+    and would only keep copies of users' exports that account deletion cannot
+    reach. Database backups there belong to the database host.
+    """
+    return not config.is_shared_deployment()
+
+
 def _start_backup_thread() -> None:
     """Start a daemon thread that performs daily backups."""
 
@@ -109,7 +121,10 @@ def main() -> None:
 
     if config.RUN_STARTUP_RECOVERY:
         _recover_orphaned_entries()
-    _start_backup_thread()
+    if _file_backups_enabled():
+        _start_backup_thread()
+    else:
+        logger.info("Daily file backup is off on a shared deployment")
 
     if api_only:
         run_api(config.API_HOST, config.API_PORT)

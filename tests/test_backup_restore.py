@@ -151,3 +151,13 @@ def test_pruning_removes_checksum_and_private_sidecar(monkeypatch, tmp_path):
     assert not old.exists()
     assert not old_sidecar.exists()
     assert not old_checksum.exists()
+
+
+@pytest.mark.parametrize(("environment", "enabled"), [("development", True), ("staging", False), ("production", False)])
+def test_daily_file_backups_run_only_where_they_hold_the_data(monkeypatch, environment, enabled):
+    from thoughtpins import server
+
+    for target in (server.config, type(server.config)):
+        monkeypatch.setattr(target, "ENVIRONMENT", environment)
+
+    assert server._file_backups_enabled() is enabled
