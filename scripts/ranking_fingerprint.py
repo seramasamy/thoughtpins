@@ -16,6 +16,14 @@ reports do not; that code is a pinned input of the published study.
     export PYTHONHASHSEED=0
     python scripts/ranking_fingerprint.py --src /tmp/base/src --output reports/base-1.json
     python scripts/ranking_fingerprint.py --output reports/head-1.json
+
+When the rankings digest differs, write each rerank's order with
+``--cases-output`` on both trees and compare the two files to see which cases
+moved, and where:
+
+    python scripts/ranking_fingerprint.py --src /tmp/base/src --cases-output reports/base-cases.jsonl
+    python scripts/ranking_fingerprint.py --cases-output reports/head-cases.jsonl
+    python scripts/ranking_fingerprint.py --compare reports/base-cases.jsonl reports/head-cases.jsonl
 """
 
 from __future__ import annotations
@@ -40,7 +48,13 @@ def main() -> int:
     parser.add_argument("--corpus-root", type=Path, default=DEFAULT_CORPUS_ROOT)
     parser.add_argument("--social-cases", type=int, default=5_000)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--cases-output", type=Path, help="write each rerank's order, one JSON line per call")
+    parser.add_argument(
+        "--compare", nargs=2, type=Path, metavar=("BASE", "HEAD"), help="compare two --cases-output files"
+    )
     args = parser.parse_args()
+    if args.compare:
+        return compare_cases(*args.compare)
     sys.path.insert(0, str(args.src.resolve()))
 
     from thoughtpins.memory import litbank_benchmark, longmemeval_benchmark, ranking, social_benchmark
@@ -54,6 +68,7 @@ def main() -> int:
     digests = {"scores": hashlib.sha256(), "rankings": hashlib.sha256(), "reports": hashlib.sha256()}
     timings: dict[str, list[float]] = {}
     counts = {"rerank_calls": 0, "scored_candidates": 0}
+    cases: list[dict[str, Any]] = []
     current = {"harness": ""}
     calibrated = ranking._calibrated_score
 
@@ -72,6 +87,9 @@ def main() -> int:
             timings.setdefault(current["harness"], []).append(time.perf_counter() - started)
             digests["rankings"].update(("|".join(result.memory_id for result in ranked) + "\n").encode())
             counts["rerank_calls"] += 1
+            harness = current["harness"]
+            order = [result.memory_id for result in ranked]
+            cases.append({"harness": harness, "call": len(timings[harness]) - 1, "order": order})
             return ranked
 
         return rerank
@@ -109,7 +127,40 @@ def main() -> int:
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(rendered + "\n", encoding="utf-8")
+    if args.cases_output:
+        args.cases_output.parent.mkdir(parents=True, exist_ok=True)
+        args.cases_output.write_text("".join(json.dumps(case) + "\n" for case in cases), encoding="utf-8")
     return 0
+
+
+def compare_cases(base_path: Path, head_path: Path, *, shown: int = 10) -> int:
+    """Print which reranks changed order between two runs; return 1 if any did."""
+
+    def load(path: Path) -> dict[tuple[str, int], list[str]]:
+        rows = (json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
+        return {(row["harness"], row["call"]): row["order"] for row in rows}
+
+    base, head = load(base_path), load(head_path)
+    if base.keys() != head.keys():
+        print(f"The runs made different reranks: {len(base)} in base, {len(head)} in head.")
+        return 1
+    changed = sorted(key for key in base if base[key] != head[key])
+    totals: dict[str, list[int]] = {}
+    for harness, _call in base:
+        totals.setdefault(harness, [0, 0])[0] += 1
+    for harness, _call in changed:
+        totals[harness][1] += 1
+    for harness, (total, moved) in sorted(totals.items()):
+        print(f"{harness}: {moved} of {total} reranks changed order")
+    for harness, call in changed[:shown]:
+        before, after = base[(harness, call)], head[(harness, call)]
+        first = next(
+            (i for i, (a, b) in enumerate(zip(before, after, strict=False)) if a != b), min(len(before), len(after))
+        )
+        print(f"  {harness} #{call}: first difference at rank {first + 1}; top 3 {before[:3]} -> {after[:3]}")
+    if len(changed) > shown:
+        print(f"  ... and {len(changed) - shown} more")
+    return 1 if changed else 0
 
 
 if __name__ == "__main__":

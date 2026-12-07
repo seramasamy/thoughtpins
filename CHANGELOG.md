@@ -7,6 +7,10 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
 
 ### Added
 
+- A per-case ranking digest. `scripts/ranking_fingerprint.py --cases-output`
+  writes each rerank's order, and `--compare BASE HEAD` names the reranks
+  that changed between two runs, with where each first differs. A changed
+  fingerprint now says which cases moved, not only that something did.
 - A plain page, [How your data is handled](docs/DATA_HANDLING.md), linked from
   the README. It covers where data is kept, what leaves the service and when
   (from the hosted service's settings), private entries, export, deletion and
