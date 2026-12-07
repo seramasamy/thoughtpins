@@ -169,7 +169,7 @@ be used without reading the implementation.
   context as evidence. These defenses reduce exposure to instruction injection;
   they do not guarantee a model will never follow malicious content.
 
-[Security policy](SECURITY.md) · [Privacy](https://thoughtpins.com/privacy) · [Vault contract](docs/architecture/OBSIDIAN_INTEROPERABILITY.md)
+[How your data is handled](docs/DATA_HANDLING.md) · [Security policy](SECURITY.md) · [Privacy](https://thoughtpins.com/privacy) · [Vault contract](docs/architecture/OBSIDIAN_INTEROPERABILITY.md)
 
 ## Run locally
 

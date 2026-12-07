@@ -10,6 +10,7 @@ material grouped so each surface stays easy to audit.
 
 | | |
 | --- | --- |
+| [How your data is handled](DATA_HANDLING.md) | Custody, what leaves the service and when, export, deletion, self-hosting, known gaps |
 | [ARCHITECTURE_MODULES.md](../ARCHITECTURE_MODULES.md) | Which module owns which concern. **Read before adding a feature.** |
 | [Codebase walkthrough](architecture/TECHNICAL_REVIEW_GUIDE.md) | Module boundaries, local examples and verification commands |
 | [RUNNING.md](operations/RUNNING.md) | Full local setup, the API surface, and pre-deploy checks |

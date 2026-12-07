@@ -7,6 +7,11 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
 
 ### Added
 
+- A plain page, [How your data is handled](docs/DATA_HANDLING.md), linked from
+  the README. It covers where data is kept, what leaves the service and when
+  (from the hosted service's settings), private entries, export, deletion and
+  what deletion does not reach, self-hosting, and five known gaps stated as
+  gaps.
 - Scanned PDF pages are read with the local OCR engine. Only pages with almost
   no embedded text that draw a page-sized image are read, so embedded text is
   never replaced. Text extraction, decoding and OCR share a 40-second budget,
