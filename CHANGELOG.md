@@ -79,7 +79,7 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
 
 ### Fixed
 
-- Findings from the encoder-hardening reviews, closed.
+- Fixes for issues found in the encoder-hardening reviews.
   - **Every vector write now loses the race with account deletion.**
     Document indexing, corrections, restored memories and the Telegram undo
     wrote vectors without the account-row lock that saves take. A write that
