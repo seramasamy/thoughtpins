@@ -80,7 +80,7 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
 ### Fixed
 
 - Fixes for issues found in the encoder-hardening reviews.
-  - **Every vector write now loses the race with account deletion.**
+  - **Account deletion now wins over every concurrent vector write.**
     Document indexing, corrections, restored memories and the Telegram undo
     wrote vectors without the account-row lock that saves take. A write that
     landed after the account was deleted left memory text that nothing would
