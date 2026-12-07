@@ -32,7 +32,7 @@ Written against the code and the hosted service's settings as of 7 December
 | You record a voice note | The audio, to transcribe it; Thought Pins does not keep the audio | OpenAI (`whisper-1`) |
 | You save a link | Nothing from your journal. The server fetches the page itself; for a scholarly article it may look up a free copy by the article's DOI | The linked site; Unpaywall |
 | You sign in by email | Your email address and a one-time link | Resend (email delivery) |
-| You sign in with Google | Nothing goes to Google; Thought Pins receives an account ID, your email address and whether it is verified | — |
+| You sign in with Google | Nothing from your journal goes to Google; Thought Pins receives an account ID, your email address and whether it is verified | — |
 | Something breaks | An error report, with request bodies, cookies, query strings, sign-in headers, user details, error messages and local variables stripped first | Sentry |
 
 Also:
@@ -73,8 +73,9 @@ The server keeps your most recent vault export until you delete your account.
    are deleted.
 4. Your rows are deleted from every database table that holds them.
 
-What's left is a placeholder account row with no personal fields. **If any
-store cannot be reached, nothing is deleted and you are asked to try again.**
+What's left is a placeholder account row with no personal fields. **If search
+or graph cleanup fails, your account is not deleted and you are asked to try
+again.** Leftover files are removed on a best-effort basis.
 Tests check that no table or column still holds your journal text afterwards.
 
 **Deleting one entry** removes it and everything extracted from it, with two
@@ -86,10 +87,9 @@ known gaps:
 **What deletion does not reach:**
 - copies a provider already received, which follow that provider's retention;
 - error reports in Sentry, which are stripped of content before they are sent;
-- Railway's own database backups, whose retention is set by Railway and not
-  configured in this repository;
-- the server's daily backup archive, kept for up to 14 days and access
-  controlled rather than encrypted.
+- backups: there are none on the hosted service today. It keeps no database
+  backups, and the daily file archive runs only on local and self-hosted
+  installs, where it keeps up to 14 unencrypted copies.
 
 ## Running it yourself
 
@@ -115,3 +115,5 @@ documented or tested here. See [RUNNING.md](operations/RUNNING.md).
 - The apps ask for consent before AI processing, but the server does not check
   that consent itself.
 - Providers' data-use terms are not recorded in this repository.
+- The hosted service has no database backups yet. If its database volume were
+  lost, saved journals would be lost with it.

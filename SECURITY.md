@@ -12,7 +12,8 @@ windows for released versions.
 
 ## Reporting A Vulnerability
 
-Use private vulnerability reporting in the repository host's **Security** tab.
+Use private vulnerability reporting in the repository host's **Security** tab,
+or email [security@thoughtpins.com](mailto:security@thoughtpins.com).
 Do not open a public issue, discussion, or pull request containing exploit
 details, credentials, private user content, or production identifiers.
 

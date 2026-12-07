@@ -80,6 +80,28 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
 
 ### Fixed
 
+- The public pages now match what the hosted service does.
+  - **Backups.** The privacy and account-deletion pages promised encrypted
+    backups kept for up to 14 days. The hosted service keeps no database
+    backups today (Railway's require a paid plan), and the server's daily
+    archive held container files, not database rows, unencrypted and lost on
+    every deploy. The pages say so, the data page lists it as a known gap,
+    and the archive is off on shared deployments, where it only kept copies
+    of users' exports that deletion could not reach.
+  - **Claims that went further than the code:** a per-entry choice about AI
+    processing (consent is all or nothing), a "Forgot password?" link the
+    web app does not have, deleted account records (a record with no personal
+    details is kept), and deleting an entry (its uploaded original stays
+    until account deletion).
+  - **Store wording on a web-only service:** references to a public store
+    configuration, the iOS app and submitted builds now describe the hosted
+    service, and the README states that the native apps are not released and
+    the web app is an invite-only beta. The homepage says so too.
+  - **Providers are named,** through a link from the privacy policy and AI
+    disclosure to the data page.
+  - **Security reports:** SECURITY.md pointed to GitHub private reporting,
+    which was switched off; it is on now, and both SECURITY.md and the
+    security page give both channels.
 - Follow-ups from an independent review of the ranking, measurement and
   vector-write changes.
   - **Source enrichment indexes its memories after it commits.** It wrote

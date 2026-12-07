@@ -101,3 +101,4 @@ html[data-motion-paused="true"] .lab-marquee-track { animation-play-state: pause
   body:has(.lab-hero:not([data-constellation-morph]))::after { opacity: 1; visibility: visible; transition: none; animation: lum-first-paint-fallback 0.6s ease-out 1.5s forwards; }
 }
 @keyframes lum-first-paint-fallback { to { opacity: 0; visibility: hidden; } }
+.lab-closer-note { margin-top: 18px; color: var(--lab-soft); font-size: 14px; }

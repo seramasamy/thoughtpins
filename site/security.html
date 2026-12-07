@@ -19,17 +19,17 @@
     <meta name="twitter:image" content="https://thoughtpins.com/assets/product-chat-desktop.png">
     <title>Security - Thought Pins</title>
     <link rel="canonical" href="https://thoughtpins.com/security">
-    <link rel="icon" href="/assets/thought-pins-mark.svg?v=20261207-luminous-4" type="image/svg+xml">
-    <link rel="icon" href="/assets/favicon.ico?v=20261207-luminous-4" sizes="any">
-    <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=20261207-luminous-4">
+    <link rel="icon" href="/assets/thought-pins-mark.svg?v=20261207-luminous-5" type="image/svg+xml">
+    <link rel="icon" href="/assets/favicon.ico?v=20261207-luminous-5" sizes="any">
+    <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=20261207-luminous-5">
     <script>try{var t=localStorage.getItem("tp-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch(e){}</script>
-    <link rel="stylesheet" href="/assets/styles.css?v=20261207-luminous-4">
+    <link rel="stylesheet" href="/assets/styles.css?v=20261207-luminous-5">
   </head>
   <body>
     <a class="skip-link" href="#security">Skip to security information</a>
     <div class="shell">
       <header class="topbar">
-        <a class="site-brand" href="/" aria-label="Thought Pins home"><img src="/assets/thought-pins-mark.svg?v=20261207-luminous-4" alt="" width="40" height="40"><span>Thought Pins</span></a>
+        <a class="site-brand" href="/" aria-label="Thought Pins home"><img src="/assets/thought-pins-mark.svg?v=20261207-luminous-5" alt="" width="40" height="40"><span>Thought Pins</span></a>
         <nav class="nav" aria-label="Main"><a href="/app/">App</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/support">Support</a><button class="theme-toggle" type="button" data-theme-toggle aria-label="Change theme"></button></nav>
       </header>
       <main class="page" id="security">
@@ -41,7 +41,7 @@
         </header>
         <section class="reveal">
           <h2>Account and session security</h2>
-          <p>Production deployments require authenticated accounts, rate-limit sensitive endpoints, hash passwords using a memory-hard password algorithm, rotate refresh sessions, and support revocation and device management. Local no-auth sessions are restricted to development and are not part of submitted public builds.</p>
+          <p>Production deployments require authenticated accounts, rate-limit sensitive endpoints, hash passwords using a memory-hard password algorithm, rotate refresh sessions, and support revocation and device management. Local no-auth sessions are restricted to development and are not available on the hosted service.</p>
         </section>
         <section class="reveal">
           <h2>Tenant isolation</h2>
@@ -49,7 +49,7 @@
         </section>
         <section class="reveal">
           <h2>Transport, storage, and secrets</h2>
-          <p>Production traffic is designed to use TLS. Credentials and provider keys are server-side configuration and are excluded from public clients and API responses. Private entries, OAuth and push tokens, and any retained voice audio are encrypted at rest; backup archives are access-controlled rather than encrypted. Exported data is delivered only through an authenticated account workflow.</p>
+          <p>Production traffic is designed to use TLS. Credentials and provider keys are server-side configuration and are excluded from public clients and API responses. Private entries, OAuth and push tokens, and any retained voice audio are encrypted at rest; the hosted service keeps no backup archives of its own, and the local archives a self-hosted install keeps are not encrypted. Exported data is delivered only through an authenticated account workflow.</p>
         </section>
         <section class="reveal">
           <h2>Operational safeguards</h2>
@@ -61,14 +61,14 @@
         </section>
         <section class="reveal">
           <h2>Responsible disclosure</h2>
-          <p>Report suspected vulnerabilities privately to <a href="mailto:security@thoughtpins.com">security@thoughtpins.com</a> with a concise description, affected surface, reproducible steps, and impact. Do not access other users' data, perform denial-of-service testing, use social engineering, publish sensitive findings before remediation, or test production without authorization. Thought Pins does not currently operate a paid bug-bounty program.</p>
+          <p>Report suspected vulnerabilities privately to <a href="mailto:security@thoughtpins.com">security@thoughtpins.com</a>, or through <a href="https://github.com/seramasamy/thoughtpins/security" rel="noopener">private vulnerability reporting on GitHub</a>, with a concise description, affected surface, reproducible steps, and impact. Do not access other users' data, perform denial-of-service testing, use social engineering, publish sensitive findings before remediation, or test production without authorization. Thought Pins does not currently operate a paid bug-bounty program.</p>
         </section>
       </main>
       <footer class="site-footer">
         <div class="footer-main">
           <div class="footer-brand-block">
             <a class="site-brand footer-brand" href="/" aria-label="Thought Pins home">
-              <img src="/assets/thought-pins-mark.svg?v=20261207-luminous-4" alt="" width="36" height="36">
+              <img src="/assets/thought-pins-mark.svg?v=20261207-luminous-5" alt="" width="36" height="36">
               <span>Thought Pins</span>
             </a>
             <p class="footer-tagline">A private memory layer for the life you are already living.</p>
@@ -100,6 +100,6 @@
         </div>
       </footer>
     </div>
-    <script src="/assets/site.js?v=20261207-luminous-4" defer></script>
+    <script src="/assets/site.js?v=20261207-luminous-5" defer></script>
   </body>
 </html>

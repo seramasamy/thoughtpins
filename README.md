@@ -29,6 +29,11 @@ app, a FastAPI backend, and an Obsidian-compatible vault. Five destinations —
 **Recap, People, Chat, Places, and Pins** — keep the experience consistent across
 screens. Android has a separate client and build checks.
 
+**Status:** the hosted web app at [thoughtpins.com](https://thoughtpins.com) is
+a private, invite-only beta. The iOS and Android clients live in this
+repository and are checked in CI, but neither is released, and no app-store
+submission is active.
+
 <img src="site/assets/product-chat-desktop.png" alt="The Thought Pins desktop web app, with a conversation workspace and the five primary destinations." width="100%">
 
 *Product capture uses a fictional account. [Mobile and desktop previews](https://thoughtpins.com/#product).*
@@ -157,9 +162,10 @@ be used without reading the implementation.
 
 - **Keep the source.** Extracted memories retain provenance. Editing a chat
   turn does not silently delete journal entries it previously created.
-- **Choose private recall.** Already-private memories are excluded by default;
-  including them requires the applicable account/request choice and server
-  policy. Private text encryption uses the deployment's configured key.
+- **Private entries stay out of recall.** A private entry is encrypted with the
+  deployment's key and left out of recall and AI processing by default. Today
+  only the Telegram bot can mark an entry private, and Telegram is off on the
+  hosted service.
 - **Take your record with you.** Account JSON and an Obsidian-compatible vault
   provide portable exports. Third-party source text follows the export policy.
 - **Delete through the product.** Account deletion coordinates relational,
