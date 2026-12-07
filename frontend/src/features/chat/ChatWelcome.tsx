@@ -20,7 +20,7 @@ export function ChatWelcome({ onChoose }: { onChoose: (text: string) => void }) 
       <p>A thought, a moment, a question.<br />Start anywhere. Make a connection.</p>
       <div className="starter-list">
         {STARTERS.map(({ title, text, icon: Icon }) => (
-          <button key={text} type="button" onClick={() => onChoose(text)} aria-label={text}>
+          <button key={text} type="button" onClick={() => onChoose(text)}>
             <Icon size={19} aria-hidden="true" />
             <span><strong>{title}</strong><span>{text}</span></span>
             <ArrowUpRight className="starter-arrow" size={16} aria-hidden="true" />

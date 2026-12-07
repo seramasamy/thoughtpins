@@ -10,7 +10,7 @@ for (const appearance of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: appearance, reducedMotion: "reduce" });
       const mock = await installMockApi(page, "local", 0, "product");
       await page.goto("/app/");
-      const starter = page.getByRole("button", { name: "What has been on my mind?", exact: true });
+      const starter = page.getByRole("button", { name: "Find a thread What has been on my mind?", exact: true });
       await expect(starter).toBeVisible();
       await starter.focus();
       await page.keyboard.press("Enter");
