@@ -40,7 +40,8 @@ matches `MARKETING_VERSION` in `project.yml` before you attach a build.
 ## Promotional text (170 char max, editable without review)
 
 > Write or speak a note and Thought Pins keeps it — then helps you find the
-> people, places, and ideas in it when they matter again. Private by default.
+> people, places, and ideas in it when they matter again. Only you can see your
+> journal.
 
 ## Description
 
@@ -50,19 +51,21 @@ matches `MARKETING_VERSION` in `project.yml` before you attach a build.
 > keep and organizes it into the people, places, and ideas it touches, so your
 > own words come back to you when they are useful — not buried in a list.
 >
-> Ask in plain language. The assistant answers only from what you have written,
-> and tells you when it is drawing on your own journal rather than the world.
+> Ask in plain language. The assistant answers from your notes, and its answers
+> can be wrong. Each person and place card shows what you wrote and the
+> readings it came from.
 >
 > • Capture by writing or voice, or import articles and documents
 > • People, places, and source cards built from your own entries
 > • A recap of your day, week, or month
-> • Ask questions and get answers grounded in your notes
-> • Export everything and delete anything — your data is yours
+> • Ask questions and get answers from your notes
+> • Export your account data as a JSON file, delete entries, or delete your
+>   account. A deleted entry's uploaded original is kept until you delete the
+>   account.
 >
-> Private by design. Nothing you write is shared: there is no feed, no
-> profiles, and no other account can see your content. What you send the
-> assistant is processed by a third-party AI provider you consent to, and
-> nothing more.
+> Only you can see your journal: there is no feed, no profiles, and no other
+> account can see your content. With your consent, your content is processed
+> by the AI and search providers listed in the privacy policy.
 >
 > Thought Pins is free.
 
@@ -105,8 +108,10 @@ mature tier (17+/18+). Do not answer 4+/9+/12+.
 Answer from `apple-submission/APP_PRIVACY.md`, which matches
 `PrivacyInfo.xcprivacy`: Email, Phone, User ID, Other User Content, Audio,
 Photos or Videos — all Linked to You, all App Functionality, none for tracking.
-No Diagnostics collected by the app (Sentry is backend-only and receives no
-user content — see the Sentry decision note in `SUBMISSION_STATUS.md`).
+No Diagnostics collected by the app. Sentry runs only on the backend, and its
+error reports have request bodies, cookies, auth headers and user details
+removed before sending (`_scrub_sentry_event` in
+`src/thoughtpins/logging_config.py`).
 
 ## Export compliance
 

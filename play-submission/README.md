@@ -1,3 +1,7 @@
+> **Status (7 December 2026): on hold.** Nothing is submitted to the App Store
+> or Google Play, and the apps are not released. These files are kept for a
+> future submission; check them against the code before using them.
+
 # Google Play Submission
 
 **Doing it now? → [`STEPS.md`](STEPS.md)** — literal, copy-paste, in order.
@@ -15,9 +19,9 @@ that runs on its own once begun.
 | | Google Play | App Store |
 |---|---|---|
 | Cost | **$25 once** | $99/year |
-| Can you start today? | **Yes** — the signed AAB builds on your Windows machine | **No** — needs a Mac you do not have |
-| Build verified? | **Yes** — R8 release build installed and run on an emulator, reaching production | Never compiled |
-| Longest pole | Closed-test waiting period (see below) | Getting a Mac, then first-build errors |
+| Can you start today? | **Yes** — the signed AAB builds on your Windows machine | **No** — needs Apple Distribution signing, which is not configured |
+| Build verified? | **Yes** — R8 release build installed and run on an emulator, reaching production | **Unsigned only** — archive build 298 (Xcode 26.6 / iOS 26.5 SDK) passes its bundle checks, and native iPhone/iPad tests pass in CI; see [`SUBMISSION_STATUS.md`](../apple-submission/SUBMISSION_STATUS.md) |
+| Longest pole | Closed-test waiting period (see below) | Distribution signing, then a physical-device pass |
 | Screenshots | Emulator captures are acceptable | Need Xcode simulator |
 
 ### The thing that decides the timeline
@@ -35,8 +39,8 @@ So the realistic Play path for a solo founder is: register → upload → recrui
 testers → **wait 14 days** → apply for production → review. The waiting period
 is the schedule.
 
-That is exactly why it is worth starting now. Those 14 days pass while you are
-sorting out a Mac. Doing them sequentially wastes a fortnight.
+That is exactly why it is worth starting early. Those 14 days pass while Apple
+signing and device testing are done. Doing them sequentially wastes a fortnight.
 
 ### What Play also buys you
 
@@ -129,9 +133,14 @@ code, and this is the single most common upload error.
 Reuse the Apple answers — the questions overlap heavily.
 
 - **Data safety** — from `deploy/store/data-safety-inventory.json`. Collected:
-  email, phone, user ID, user content, audio, device ID. All "collected", none
-  "shared", **none used for tracking or advertising**. Declare encryption in
-  transit and that users can request deletion.
+  email, phone, user ID, user content, audio, device ID. All "collected",
+  **none used for tracking or advertising**. None "shared" under Google's
+  definition: transfers to service providers that process data on Thought Pins'
+  behalf (hosting, AI, search, email, error reports) are not sharing. That holds
+  only while each provider's terms keep it to that role; the inventory's
+  `sharing_rule` explains the rule and each category lists its
+  `service_providers`. Declare encryption in transit and that users can request
+  deletion.
 - **Account deletion URL** — `https://thoughtpins.com/account/delete`. Play
   requires this to be reachable *from outside the app*; it is, verified 200.
 - **Privacy policy** — `https://thoughtpins.com/privacy`

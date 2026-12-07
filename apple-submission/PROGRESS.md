@@ -135,7 +135,7 @@ the work. That is being done under "GitHub presentation" below.
 | # | Item | State |
 |---|---|---|
 | 1 | Review account blocked by invite gate | **done** — real invite minted + redeemed, 2 tests |
-| 2 | Invite gate toggle | **off in production** (2026-08-23). `INVITE_ONLY=false` on the api service; codes still mint and redeem, they are simply not required. Revert: set it back to `true` and redeploy. |
+| 2 | Invite gate toggle | **On in production as of 7 December 2026: the hosted service is invite-only.** Historical (superseded): it was turned off on 2026-08-23 with `INVITE_ONLY=false` on the api service. Codes mint and redeem either way; the flag decides whether they are required. |
 | 3 | Demo account + credentials handoff | **done** — seeder + CLI reports admission |
 | 4 | Apple review notes | **done** — `REVIEW_NOTES.md`, paste-ready |
 | 5 | `apple-submission/` package | **done** |

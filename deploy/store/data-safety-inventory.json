@@ -1,6 +1,9 @@
 {
     "app_name":  "Thought Pins",
     "last_reviewed":  "2026-11-17",
+    "status_note":  "On hold (7 December 2026). Nothing is submitted to the App Store or Google Play, and the apps are not released. These answers are kept for a future submission; check them against the code before using them.",
+    "sharing_rule":  "Follows Google Play's Data safety definition: a transfer to a service provider that processes data on Thought Pins' behalf is not 'sharing'. So shared_with_third_parties is false for every category, and each category lists the service providers that receive it in service_providers. This holds only while each provider processes the data on Thought Pins' behalf; if a provider's terms let it use the data for its own purposes, declare that category as shared. Recheck each provider's terms and Google's current Data safety guidance, including its coverage of third-party AI integrations, before entering the form.",
+    "retention_note":  "The hosted service keeps no database backups (Railway backups are not enabled), and the server's daily file archive is off on shared deployments (server._file_backups_enabled), so deleted data is not kept in a backup. A local or self-hosted install keeps up to 14 daily archive zips. Copies that outside providers hold, such as error reports or email delivery logs, follow those providers' retention terms.",
     "official_references":  {
                                 "apple_app_review_guidelines":  "https://developer.apple.com/app-store/review/guidelines/",
                                 "apple_app_privacy_details":  "https://developer.apple.com/app-store/app-privacy-details/",
@@ -35,7 +38,11 @@
                                             ],
                                 "linked_to_user":  true,
                                 "shared_with_third_parties":  false,
-                                "retention":  "Until account deletion, except limited security/audit records where legally necessary."
+                                "service_providers":  [
+                                                          "Railway: hosting and PostgreSQL database",
+                                                          "Resend: email address, to deliver sign-in and account email"
+                                                      ],
+                                "retention":  "Until account deletion. The account row is then kept as a tombstone with email, phone, display name, password and preferences cleared (src/thoughtpins/data_lifecycle.py). See retention_note for backups."
                             },
                             {
                                 "store_category":  "User Content",
@@ -54,9 +61,16 @@
                                                 "backup/restore"
                                             ],
                                 "linked_to_user":  true,
-                                "shared_with_third_parties":  true,
-                                "third_party_basis":  "Processed by the configured LLM, embedding, article-fetch, and crash-reporting providers only as needed to provide the service.",
-                                "retention":  "Until account deletion or user deletion of individual entries/documents."
+                                "shared_with_third_parties":  false,
+                                "service_providers":  [
+                                                          "Railway: hosting and PostgreSQL database",
+                                                          "the AI model provider: classification, extraction and answers, after the user accepts AI processing",
+                                                          "OpenAI: search embeddings (text-embedding-3-small on the hosted service)",
+                                                          "Qdrant Cloud: stores search vectors with memory text",
+                                                          "article-fetch providers, only if configured (ARTICLE_FETCH_PROVIDERS defaults to local fetching): URLs the user submits",
+                                                          "Unpaywall: a DOI taken from a saved link, to find an open-access copy"
+                                                      ],
+                                "retention":  "Until the user deletes the entry or document, or the account. Deleting an entry keeps its uploaded original, and possibly its search vectors, until account deletion. See retention_note for backups."
                             },
                             {
                                 "store_category":  "Audio Data",
@@ -69,9 +83,11 @@
                                                 "journal capture"
                                             ],
                                 "linked_to_user":  true,
-                                "shared_with_third_parties":  true,
-                                "third_party_basis":  "Audio may be sent to the deployment-configured transcription processor only after the user initiates recording and has accepted AI processing. Production disclosures must name the active processor.",
-                                "retention":  "The public store configuration discards audio after transcription. Transcripts follow journal-entry retention. A separately enabled private/self-hosted archive is outside the public store configuration and has its own consent and deletion controls."
+                                "shared_with_third_parties":  false,
+                                "service_providers":  [
+                                                          "OpenAI: hosted voice transcription (whisper-1 on the hosted service), only after the user starts a recording and has accepted AI processing"
+                                                      ],
+                                "retention":  "The hosted service discards audio after transcription. Transcripts follow journal-entry retention. A separately enabled private/self-hosted archive is not part of the hosted service and has its own consent and deletion controls."
                             },
                             {
                                 "store_category":  "Identifiers",
@@ -89,7 +105,11 @@
                                             ],
                                 "linked_to_user":  true,
                                 "shared_with_third_parties":  false,
-                                "retention":  "Until logout, device revocation, or account deletion depending on identifier type."
+                                "service_providers":  [
+                                                          "Railway: hosting and PostgreSQL database",
+                                                          "Qdrant Cloud: internal user ID stored with each search vector, for tenant filtering"
+                                                      ],
+                                "retention":  "Until logout, device revocation, or account deletion depending on identifier type. The internal user ID stays on the account tombstone after deletion."
                             },
                             {
                                 "store_category":  "Diagnostics",
@@ -106,8 +126,11 @@
                                                 "debugging"
                                             ],
                                 "linked_to_user":  "limited",
-                                "shared_with_third_parties":  true,
-                                "third_party_basis":  "Shared with Sentry only when SENTRY_DSN is configured; request bodies and authorization headers must be scrubbed.",
+                                "shared_with_third_parties":  false,
+                                "service_providers":  [
+                                                          "Railway: hosting and service logs",
+                                                          "Sentry: backend error reports, only when SENTRY_DSN is configured, with request bodies, cookies, query strings, auth headers and user details removed (_scrub_sentry_event in src/thoughtpins/logging_config.py)"
+                                                      ],
                                 "retention":  "Operational retention window defined by production logging and telemetry settings."
                             }
                         ],
@@ -116,9 +139,9 @@
                           "user_content_sent_to_model_provider":  true,
                           "explicit_user_permission_required":  true,
                           "default_generation_provider":  "deployment-configured third-party AI processor; disclose the actual production processor before submission",
-                          "default_embedding_provider":  "deployment-configured embedding processor; disclose the actual production processor before submission",
-                          "default_transcription_provider":  "deployment-configured local or third-party transcription processor; disclose the actual production processor before submission",
-                          "model_training_commitment":  "Thought Pins does not sell journal content and does not intentionally use user content to train third-party foundation models. Provider terms must be verified before launch."
+                          "default_embedding_provider":  "deployment-configured embedding processor; the hosted service uses OpenAI (text-embedding-3-small), a separate provider from the chat model; disclose the actual production processor before submission",
+                          "default_transcription_provider":  "deployment-configured local or third-party transcription processor; the hosted service uses OpenAI (whisper-1); disclose the actual production processor before submission",
+                          "model_training_commitment":  "Thought Pins does not sell journal content, and does not use it for advertising or model training; what each provider may do with data it receives is set by that provider's terms. Provider terms must be verified before launch."
                       },
     "account_deletion":  {
                              "in_app_path":  "Account screen -\u003e Delete account -\u003e DELETE /v1/me with confirmation",
@@ -133,16 +156,19 @@
                                                     "retained voice recordings and derived personal voice data",
                                                     "jobs",
                                                     "sessions/devices/preferences",
-                                                    "user account row"
+                                                    "uploaded originals and staged vault imports",
+                                                    "audit log rows",
+                                                    "personal fields on the user account row (email, phone, display name, password, preferences)"
                                                 ],
                              "retained_scopes":  [
-                                                     "minimal security/audit records only if legally necessary and disclosed in the privacy policy"
+                                                     "the user account row, kept as a tombstone (internal ID, deletion time, inactive flag) with personal fields cleared, so the ID cannot be reused (src/thoughtpins/data_lifecycle.py)",
+                                                     "copies held by outside providers, such as error reports or email delivery logs, which follow those providers' retention terms"
                                                  ]
                          },
     "permissions":  {
                         "microphone":  {
                                            "status":  "implemented_user_initiated",
-                                           "reason":  "Optional browser and native voice-note recording; requested only after a just-in-time in-product disclosure and explicit user action. The public store configuration discards audio after transcription."
+                                           "reason":  "Optional browser and native voice-note recording; requested only after a just-in-time in-product disclosure and explicit user action. The hosted service discards audio after transcription."
                                        },
                         "camera_or_photos":  {
                                                  "status":  "future_optional",

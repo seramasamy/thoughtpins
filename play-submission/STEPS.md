@@ -164,7 +164,11 @@ These overlap heavily with App Store Connect; answers are pre-derived in
 
 **App content → Data safety**
 - Collected: email, phone, user ID, user content (journal text), audio, device ID
-- Shared with third parties: **No**
+- Shared with third parties: **No**, under Google's definition: transfers to
+  service providers that process data on Thought Pins' behalf (hosting, AI,
+  search, email, error reports) are not sharing. This holds only while each
+  provider's terms keep it to that role; recheck them first. The inventory's
+  `sharing_rule` explains this, and each category lists its `service_providers`.
 - Used for tracking or advertising: **No**
 - Encrypted in transit: **Yes**
 - Users can request deletion: **Yes** — `https://thoughtpins.com/account/delete`
@@ -189,8 +193,8 @@ These overlap heavily with App Store Connect; answers are pre-derived in
 - Phone screenshots: at least 2, 16:9 or 9:16, 320–3840px. Emulator captures at
   1080 × 2280 qualify.
 
-**One thing worth saying in the listing:** nothing a user writes is ever shared.
-No feed, no profiles, no other account can see it. That is what separates this
+**One thing worth saying in the listing:** no other user can see what someone
+writes. There is no feed and there are no profiles. That is what separates this
 from the user-generated-content category reviewers scrutinise hardest.
 
 ---

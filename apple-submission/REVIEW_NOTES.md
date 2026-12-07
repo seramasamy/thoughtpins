@@ -37,14 +37,15 @@ References let users check the underlying material; AI answers can be wrong.
 
 3. REVIEW ACCESS AND FEATURES
 review@thoughtpins.com — current password in the Sign-In Information fields.
-Verify these credentials and the fictional demo content before submission.
+Verify the credentials and fictional demo content first.
 The backend must remain available throughout review. No sample file or purchase
-is required. Registration is open on the submission deployment; no invite code
-is required. Native provider buttons appear only when configured for that app.
+is required. The service is invite-only: a new account must redeem an invite
+code. Before sending, confirm the review account is admitted and add how a
+reviewer gets a code. Native provider buttons appear only when configured.
 
 Try:
-- Sign in, or register a separate email/password account. A new account shows
-  the explicit AI-processing consent before saving or asking.
+- Sign in, or register a separate account; it shows AI-processing consent,
+  then the invite-code screen.
 - Chat: ask “What do you remember about Maya?” and inspect the cited record.
 - Open Recap, People, Places and Pins. Capture can save a note, source or file.
 - Tap the microphone, allow recording and speak an invented note. Ordinary
@@ -52,28 +53,31 @@ Try:
 - Use Report a reply beneath an answer. Notes and replies are private. There is
   no public feed, social profile, following or user-to-user messaging, so
   blocking other users is not applicable.
-- Open Account to change appearance and export account JSON or a vault ZIP.
-- On a separate disposable account, choose Delete account and confirm. The app
-  returns to sign-in after server-confirmed removal. Cleanup failures are shown
-  for retry. Do not delete the standing demo account used by other reviewers.
+- Open Account to change appearance and export account data as a JSON file.
+  Vault export is web-only.
+- On a separate disposable account, choose Delete account and confirm; the app
+  returns to sign-in once the server confirms. Keep the standing demo account.
 
 4. EXTERNAL SERVICES AND PRIVACY
-Railway hosts the API, workers, PostgreSQL and Redis. Qdrant provides semantic
-search. Cloudflare provides domain
-and web routing. DeepSeek provides configured AI organization and responses;
-OpenAI provides embeddings and hosted voice transcription. Resend delivers
-account email and sign-in links. Image OCR uses Tesseract and PDF extraction
-uses pypdf on the server. Reconcile enabled identity providers with the
-selected build before sending this list.
+Railway hosts the API, workers, PostgreSQL and Redis. Qdrant Cloud stores
+search vectors with memory text. Cloudflare provides domain and web routing.
+DeepSeek provides configured AI organization and responses; OpenAI provides
+embeddings and hosted voice transcription. Resend delivers account email and
+sign-in links. Sentry gets backend error reports without request bodies.
+Unpaywall gets DOIs to find open-access copies. Image OCR uses Tesseract and
+PDF extraction uses pypdf on the server. Reconcile identity providers with the
+selected build before sending.
 
-Users consent before AI processing. Journal content is not used for advertising
-or model training. No advertising/analytics SDK, IDFA or tracking prompt is
-included. Current provider details: https://thoughtpins.com/ai-disclosure
+Users consent before AI processing. Thought Pins does not use journal content
+for advertising or model training; what each provider may do with data it
+receives is set by that provider's terms. There is no advertising/analytics
+SDK, IDFA or tracking prompt. Provider details:
+https://thoughtpins.com/ai-disclosure
 
 5. REGIONS AND DEVICES
-The product has no intentional region-specific features or content. Its screens
-and image OCR are English; online features need provider access. Confirm the
-App Store territories and service availability for this submission.
+The product has no intentional region-specific features or content. Screens
+and image OCR are English; online features need provider access. Confirm
+territories and service availability for this submission.
 The app supports iPhone and iPad. Sign-in needs a connection; supported offline
 journal drafts are kept on-device and sent after reconnecting, with failures
 reported. Test the chosen signed build on physical devices before submission.
@@ -142,9 +146,12 @@ from it — "What do you remember about Maya?" returns a grounded answer citing
 Atlas Cafe and the copper lantern. The screenshots in `screenshots/` are that
 account, on production.
 
-**The invite gate is off, confirmed at the endpoint the app actually calls.**
-`/v1/client-config` reports `invite_required: false`, and for the demo account
-`/v1/invites/status` reports:
+**Historical (superseded): the invite gate was off in August and September
+2026.** Production is invite-only now, so this paragraph and the reviewer walk
+below no longer describe the service. At the time it was confirmed at the
+endpoint the app actually calls: `/v1/client-config` reported
+`invite_required: false`, and for the demo account `/v1/invites/status`
+reported:
 
 ```json
 {"invite_required": false, "invite_redeemed": false, "admitted": true,
@@ -173,21 +180,26 @@ now suppresses Google unless Apple sign-in is also available, so the sign-in
 screen offers email and password only. To offer Google, configure Apple sign-in
 and set `oauth_apple_enabled` — they then appear together.
 
-### Turning the invite gate back on
+### The invite gate before a submission
 
-Neither `create_invite_code` nor `redeem` consults the flag, so codes stay
-mintable and redeemable; they are simply not required. One variable and a
-redeploy:
+Production is invite-only now. `invites.admitted()` returns `True` for every
+account only while `INVITE_ONLY` is false; with the gate on, an account must
+redeem a code unless it is an admin (`src/thoughtpins/invites.py`). Neither
+`create_invite_code` nor `redeem` consults the flag, so codes stay mintable and
+redeemable either way.
+
+Before any submission, choose one:
+
+- **Keep the gate on.** The demo account needs a redeemed invite
+  (`seed_review_account` mints and redeems one when the gate is on) **and** the
+  notes need a paragraph explaining the wall. A reviewer who registers, hits a
+  wall, and finds no explanation files a 2.1 rejection.
+- **Open registration.** One variable and a redeploy:
 
 ```bash
-railway variables --service api --set "INVITE_ONLY=true"
+railway variables --service api --set "INVITE_ONLY=false"
 railway redeploy --service api --yes
 ```
-
-If you do that before submitting, the demo account needs a redeemed invite
-(`seed_review_account` mints and redeems one when the gate is on) **and** the
-notes need a paragraph explaining the wall. A reviewer who registers, hits a
-wall, and finds no explanation files a 2.1 rejection.
 
 ### Before you submit
 

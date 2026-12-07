@@ -1,8 +1,9 @@
 # App Privacy answers — Thought Pins
 
 What to enter in **App Store Connect → App Privacy**, and why each answer is
-what it is. Every line was checked against what the shipped iOS target actually
-transmits, not against what the product intends.
+what it is. Every line was checked against what the iOS target in this
+repository transmits, not against what the product intends. The iOS app is not
+released, so recheck these answers against the build you submit.
 
 The binding artefacts are `mobile/ios/ThoughtPinsNative/Resources/PrivacyInfo.xcprivacy`
 and `site/privacy.html`. All three must agree. If you change one, change all
@@ -48,10 +49,17 @@ policy, and a mismatch is worse than either statement alone.
 
 ## Third parties
 
-Content a person saves or asks about is sent to a third-party AI provider over
-HTTPS for classification, extraction and replies. That provider acts as a
-processor: it receives the content to perform the service and the content is
-not sold, and is not used for advertising.
+Content a person saves or asks about is sent over HTTPS to outside providers
+that perform parts of the service:
+
+- the AI model provider, for classification, extraction and replies;
+- OpenAI, for search embeddings and, when hosted transcription is on, voice
+  transcription;
+- Qdrant Cloud, which stores the search vectors with memory text.
+
+Thought Pins does not sell this content or use it for advertising. What each
+provider may do with data it receives is set by that provider's terms. The
+full provider list is in `https://thoughtpins.com/privacy`.
 
 App Store Connect does not have a separate "shared with third party" toggle in
 App Privacy — the collection itself is what gets declared, and it is, under

@@ -1,10 +1,18 @@
 # Submission status — Thought Pins 1.0.0
 
+**Status (7 December 2026): on hold.** Nothing is submitted to the App Store or
+Google Play, and the apps are not released. These files are kept for a future
+submission; check them against the code before using them. The hosted web app
+is an invite-only private beta.
+
 Updated 13 September 2026. Read this with the
 [stability changes](../docs/release/RELEASE_STABILITY_20260913.md) and the
 [App Store preparation log](../docs/release/APP_STORE_PREPARATION.md).
 Evidence belongs to the linked commit and build; it does not automatically
 transfer to a later deployment or a signed distribution archive.
+
+**Historical (superseded):** the paragraph below describes the 13 September
+2026 submission state. No submission is active now.
 
 Apple has requested additional information under Guideline 2.1 for the new
 submission. The [six-part response and physical-device walkthrough](GUIDELINE_2_1_RESPONSE.md)

@@ -1,3 +1,7 @@
+> **Status (7 December 2026): on hold.** Nothing is submitted to the App Store
+> or Google Play, and the apps are not released. These files are kept for a
+> future submission; check them against the code before using them.
+
 # Apple submission package
 
 Start with [Submission status](SUBMISSION_STATUS.md) for the tested revision and

@@ -6,6 +6,12 @@
                           "display_name":  "Thought Pins"
                       },
     "last_reviewed":  "2026-11-17",
+    "submission_status":  {
+                              "state":  "on_hold",
+                              "as_of":  "2026-12-07",
+                              "note":  "Nothing is submitted to the App Store or Google Play, and the apps are not released. The hosted web app is an invite-only private beta. This packet is kept for a future submission; check it against the code before using it.",
+                              "store_urls_note":  "store_targets.ios.store_url uses a placeholder app ID (id0000000000) and the Play URL has no published listing. They are kept because they must match IOS_STORE_URL and ANDROID_STORE_URL in .env.production.example; replace both together once real listings exist."
+                          },
     "official_references":  {
                                 "apple_app_review_guidelines":  "https://developer.apple.com/app-store/review/guidelines/",
                                 "apple_app_privacy_details":  "https://developer.apple.com/app-store/app-privacy-details/",
