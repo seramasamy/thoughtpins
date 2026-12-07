@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+from functools import lru_cache
 
 from thoughtpins.memory.search_types import _STOP_WORDS, _TOKEN_RE, QueryAnalysis
 
@@ -51,8 +52,12 @@ def _tokens(text: str) -> set[str]:
 def _token_score(text: str, query_tokens: set[str]) -> float:
     if not query_tokens:
         return 0.0
-    haystack = _tokens(text)
-    if not haystack:
+    return _overlap_score(_tokens(text), query_tokens)
+
+
+def _overlap_score(haystack: set[str], query_tokens: set[str]) -> float:
+    """The token-overlap score of a text's token set against the query's."""
+    if not query_tokens or not haystack:
         return 0.0
     overlap = len(query_tokens & haystack)
     if overlap == 0:
@@ -101,13 +106,20 @@ def _query_specificity(
     return min(1.0, (0.50 * high_value_ratio) + (0.30 * length_signal) + (0.20 * phrase_signal))
 
 
-def _lexical_signal(text: str, analysis: QueryAnalysis) -> float:
-    token_score = _token_score(text, analysis.tokens)
-    if token_score == 0:
-        return max(_phrase_score(text, analysis), 0.0)
+def _lexical_components(text: str, analysis: QueryAnalysis) -> tuple[float, float, float]:
+    """The lexical, phrase and proximity signals from one pass over ``text``.
+
+    The ranker needs all three for every candidate. Computing them separately
+    tokenised the text three times and normalised it twice, because the lexical
+    signal recomputed the other two inside it.
+    """
+    sequence = _token_sequence(text)
     phrase = _phrase_score(text, analysis)
-    proximity = _proximity_score(_token_sequence(text), analysis.tokens)
-    return min(1.0, (0.70 * token_score) + (0.18 * phrase) + (0.12 * proximity))
+    proximity = _proximity_score(sequence, analysis.tokens)
+    token_score = _overlap_score(set(sequence), analysis.tokens)
+    if token_score == 0:
+        return max(phrase, 0.0), phrase, proximity
+    return min(1.0, (0.70 * token_score) + (0.18 * phrase) + (0.12 * proximity)), phrase, proximity
 
 
 def _phrase_score(text: str, analysis: QueryAnalysis) -> float:
@@ -121,10 +133,16 @@ def _phrase_score(text: str, analysis: QueryAnalysis) -> float:
     for phrase in analysis.phrases:
         if phrase and phrase in normalized:
             matched += 1
-            weighted += min(1.0, 0.45 + len(_token_sequence(phrase)) * 0.10)
+            weighted += _phrase_weight(phrase)
     if matched == 0:
         return 0.0
     return min(1.0, weighted / max(len(analysis.phrases), 1))
+
+
+@lru_cache(maxsize=4096)
+def _phrase_weight(phrase: str) -> float:
+    """A query phrase's weight; cached because every candidate re-reads the same phrases."""
+    return min(1.0, 0.45 + len(_token_sequence(phrase)) * 0.10)
 
 
 def _proximity_score(haystack_tokens: tuple[str, ...], query_tokens: set[str]) -> float:

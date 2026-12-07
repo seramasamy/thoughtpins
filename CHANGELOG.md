@@ -259,6 +259,19 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
 
 ### Changed
 
+- The ranker reads each candidate's evidence once instead of three times.
+  Its lexical, phrase and proximity signals each tokenised the evidence, and
+  the lexical signal recomputed the other two, so every candidate was
+  tokenised three times and normalised twice. One pass now yields all three,
+  and query-phrase weights are cached.
+  - Rankings are unchanged. Across LongMemEval and LitBank (all partitions) and
+    the 5,000-case social benchmark (5,949 reranks, 65,560 scored candidates),
+    every calibrated score, ranking and report was byte-identical before and
+    after, in two alternating runs each with `PYTHONHASHSEED` fixed.
+  - Median rerank time fell 34.9% on LongMemEval (166.2 → 108.3 ms), 23% on
+    LitBank and 17% on the social benchmark. Measured on one Windows machine.
+  - `scripts/ranking_fingerprint.py` reproduces the comparison against any
+    other tree.
 - The Apple and Google store-policy review was redone on 2026-11-17 from the
   official pages; the July review had passed its 120-day limit.
   - Requirements now cite where the rules live today: Apple 5.1.1(i) for

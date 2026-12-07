@@ -17,10 +17,7 @@ from thoughtpins.memory.ranking_evidence import build_ranking_evidence
 from thoughtpins.memory.salience import memory_type_salience
 from thoughtpins.memory.search_analysis import (
     _analyze_query,
-    _lexical_signal,
-    _phrase_score,
-    _proximity_score,
-    _token_sequence,
+    _lexical_components,
     _tokens,
 )
 from thoughtpins.memory.search_types import QueryAnalysis, SearchResult
@@ -319,9 +316,7 @@ def _calibrated_score(
     base = min(1.0, max(0.0, result.score))
     raw_rrf = _reciprocal_rank_fusion(result.source_ranks)
     evidence = build_ranking_evidence(result)
-    raw_lexical = _lexical_signal(evidence, analysis)
-    raw_phrase = _phrase_score(evidence, analysis)
-    raw_proximity = _proximity_score(_token_sequence(evidence), analysis.tokens)
+    raw_lexical, raw_phrase, raw_proximity = _lexical_components(evidence, analysis)
     raw_consensus = min(
         weights.consensus_cap,
         math.log1p(len(result.retrieval_sources)) * weights.consensus_scale,
