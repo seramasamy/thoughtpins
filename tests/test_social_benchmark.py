@@ -1,6 +1,18 @@
 from __future__ import annotations
 
 
+def test_copy_candidate_replays_from_the_full_precision_base() -> None:
+    from thoughtpins.memory.social_benchmark import _candidate, _copy_candidate
+
+    exact = 0.5123491
+    item = _candidate("m1", 0.9, "some evidence")
+    item.ranking_signals = {"base": round(exact, 4), "base_exact": exact}
+
+    # The replayed base must be the full-precision value, not the 4-decimal display
+    # value, or near-equal bases tie and the rerank follows input order.
+    assert _copy_candidate(item).score == exact
+
+
 def test_social_benchmark_is_high_recall_at_test_scale() -> None:
     from thoughtpins.memory.social_benchmark import run_social_benchmark
 

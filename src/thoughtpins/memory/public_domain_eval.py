@@ -398,7 +398,8 @@ def _candidate_pool(passages: list[SocialPassage], target_index: int, *, size: i
         offset += 1
     # The target was inserted first, and that position used to become its
     # retrieval rank. Rank the pool as a retriever would, from the texts alone:
-    # members in book order, then BM25 against the query.
+    # order the members deterministically by (book id, content hash) -- independent
+    # of which passage is the target -- then rank by BM25 against the query.
     members = sorted(indices, key=lambda index: (passages[index].book.book_id, passages[index].content_sha256))
     ranked = rank_documents_bm25(target.query, [passages[index].text for index in members])
     query_tokens = {token.casefold() for token in _TOKEN_RE.findall(target.query)}

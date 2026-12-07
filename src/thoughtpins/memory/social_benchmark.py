@@ -284,7 +284,7 @@ def _candidate(memory_id: str, score: float, text: str, *, status="observed_by_u
 def _copy_candidate(item: SearchResult) -> SearchResult:
     copied = _candidate(
         item.memory_id,
-        float(item.ranking_signals.get("base", item.score)),
+        float(item.ranking_signals.get("base_exact", item.ranking_signals.get("base", item.score))),
         item.text,
         status=item.confidence,
         metadata=item.evidence_metadata,
