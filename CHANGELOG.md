@@ -80,6 +80,13 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
 
 ### Fixed
 
+- The homepage opens without a jump. Its hero takes its final size only
+  after the constellation script runs, so visitors first saw a provisional
+  layout that then snapped to the window. The page now holds on its
+  background colour until the layout is final and fades in over 0.6
+  seconds. If the script never runs, the page appears after 1.5 seconds
+  anyway, and Reduce Motion skips the fade because the hero does not
+  change size there.
 - Fixes for issues found in the encoder-hardening reviews.
   - **Account deletion now wins over every concurrent vector write.**
     Document indexing, corrections, restored memories and the Telegram undo

@@ -1,4 +1,4 @@
-import { sampleConstellationMark } from "/assets/constellation-shape.js?v=20260925-luminous-3";
+import { sampleConstellationMark } from "/assets/constellation-shape.js?v=20261207-luminous-4";
 
 /* The floating memory field and its scroll-to-logo sequence.
 
