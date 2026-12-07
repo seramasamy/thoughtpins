@@ -36,7 +36,6 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
   matrix, JPEG 2000, and JBIG2 decoded by the installed `jbig2dec`.
 - The Android file picker offers Word and PowerPoint files, matching the web
   app; iOS already accepted any file.
-
 - Word (`.docx`) and PowerPoint (`.pptx`) uploads. Paragraphs, tables,
   footnotes and endnotes are read from Word files; slides are read in
   presentation order with speaker notes and labelled by number. Tracked
@@ -53,18 +52,15 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
   builds, uploads a `git archive` export instead of a working tree, and waits
   until each service reports the new revision. Production had been running
   builds 14 and 18 commits behind `main` with no record of which.
-
 - An independent accuracy audit of the frozen September retrieval backtest,
   with separate metric/statistical code, hand-worked tests, raw-data mapping
   verification and clearer README comparisons against tuned BM25 and prior GLM.
   Reported scores and frozen artifacts are unchanged.
-
 - A public, offline-replayable September retrieval study with numeric features,
   fitted weights, source-ID judgments, predictions, paired statistics and
   experimental ranking tests. The report distinguishes the supported
   model-assisted LongMemEval gain over tuned BM25 from inconclusive local and
   prior-model comparisons. No serving ranker or deployment change.
-
 - The closed-beta invite gate in both native apps: status and redemption in each
   mobile core, a gate screen routed after the consent step, and account deletion
   reachable from behind the gate — an account that cannot use the product yet
@@ -116,7 +112,6 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
     published study, so it stays byte-identical, and
     `scripts/ranking_fingerprint.py` says to fix `PYTHONHASHSEED` when
     comparing score bits.
-
 - "Continue with Google" works for everyone. The button opened Google One Tap,
   which Google and browsers skip when the visitor is not already signed in to
   Google in that browser, dismissed it recently, or blocks third-party cookies.
@@ -218,7 +213,6 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
   dependency. It now finishes only when `/ready` reports ready with every
   deployed service on the new revision, within `--ready-timeout`, and names
   only the checks the server itself counts as unhealthy.
-
 - Blocking API transactions, authorization, rate limiting, and idempotency
   persistence run outside the event loop. Regression tests hold each boundary
   while an independent health request completes and verify tenant propagation.
@@ -230,13 +224,11 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
 - Source browsing supports pagination and server-side metadata search beyond
   100 items, with stale response protection. A slow save preserves newly typed
   text, and arriving chat replies do not force a reader away from older turns.
-
 - The chat conversation is one column: the status row, transcript, date
   dividers, empty state, and composer all derive from a single measure instead
   of three that nearly agreed, and the empty state centres itself.
 - A daily-ceiling test failed for the forty minutes after midnight UTC because
   it aged records across the boundary; its clock is pinned to midday.
-
 - Edit and resend a chat turn. Rewinding a conversation discards the replies
   below it, as in any chat product; because a rewound turn may have saved a
   journal entry, retired turns are marked rather than deleted and any entries
