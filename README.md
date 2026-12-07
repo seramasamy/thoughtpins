@@ -11,7 +11,7 @@ Inspired by [David Rockefeller's card file](https://www.wsj.com/articles/david-r
 
 **Open-source journaling with structured recall and portable exports.**
 
-[Website](https://thoughtpins.com/#product) · [Run locally](#run-locally) · [Codebase walkthrough](docs/architecture/TECHNICAL_REVIEW_GUIDE.md) · [Documentation](docs/README.md)
+[Website](https://thoughtpins.com) · [Run locally](#run-locally) · [Codebase walkthrough](docs/architecture/TECHNICAL_REVIEW_GUIDE.md) · [Documentation](docs/README.md)
 
 </div>
 
