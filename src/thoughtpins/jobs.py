@@ -15,6 +15,7 @@ from thoughtpins.build_info import normalize_revision, source_revision
 from thoughtpins.config import config
 from thoughtpins.db import IngestionJob, User
 from thoughtpins.ingestion.pipeline import process_message
+from thoughtpins.memory.entry_vectors import schedule_entry_vector_index
 from thoughtpins.store import get_session
 from thoughtpins.tenancy import tenant_context
 from thoughtpins.usage import UsageBudgetExceeded
@@ -411,7 +412,12 @@ def run_ingestion_job(job_id: str, tenant_user_id: str | None = None) -> None:
             job.status = "completed" if result.get("type") != "error" else "failed"
             job.error = result.get("error")
             job.finished_at_utc = _utcnow()
+            owner_id, enriched_entry_id = job.user_id, job.entry_id
             session.commit()
+            if result.get("type") == "library_enrichment" and enriched_entry_id:
+                # After the commit, never inside it: the indexer reads committed
+                # rows, and drops any memory deleted before it writes.
+                schedule_entry_vector_index(owner_id, enriched_entry_id)
     except UsageBudgetExceeded as e:
         # A spend cap is a temporary, time-based condition, not a bad job. Park it
         # as retryable without consuming an attempt so the entry resumes on its

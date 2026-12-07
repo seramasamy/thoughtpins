@@ -80,6 +80,20 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
 
 ### Fixed
 
+- Follow-ups from an independent review of the ranking, measurement and
+  vector-write changes.
+  - **Source enrichment indexes its memories after it commits.** It wrote
+    vectors inside its own transaction: under the account lock across the
+    embedding call, before the memories were committed, and with no check
+    afterwards. An entry deleted meanwhile could leave its text in the
+    index. The job runner now hands the entry to the same indexer saves use,
+    after the commit.
+  - **The reindex tool embeds before it takes the account lock**, and
+    releases the lock if the write fails.
+  - **The social benchmark replays from the full-precision base**, as the
+    rerank replay already does. Rankings, scores and reports are unchanged.
+  - A Telegram undo test could pick either of two entries saved in the same
+    instant; its entries now have distinct times.
 - The homepage opens without a jump. Its hero takes its final size only
   after the constellation script runs, so visitors first saw a provisional
   layout that then snapped to the window. The page now holds on its

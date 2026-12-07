@@ -43,12 +43,20 @@ def test_source_is_saved_before_derived_processing_and_survives_queue_failure(
         assert job.raw_text == ""  # Do not duplicate the source in the queue payload.
     monkeypatch.setattr(library, "_extract_document_graph", lambda *a, **k: {"entities_created": 0})
     monkeypatch.setattr(library, "_mirror_document_to_graph_backend", lambda *a, **k: None)
+    for target in (config, type(config)):
+        monkeypatch.setattr(target, "VECTOR_INDEX_ON_INGEST", True)
     indexed = []
 
     class VectorStore:
-        def add(self, ids, texts, metadata):
+        def embed_documents(self, texts):
+            return [[1.0] for _ in texts]
+
+        def add(self, ids, texts, metadata, *, vectors=None):
             assert all(item["user_id"] == owner for item in metadata)
             indexed.extend(ids)
+
+        def delete(self, ids):
+            raise AssertionError("No memory was deleted during this job")
 
     monkeypatch.setattr("thoughtpins.memory.vector_store.get_vector_store", lambda: VectorStore())
     jobs.run_ingestion_job(body["job_id"], owner)
@@ -60,18 +68,21 @@ def test_source_is_saved_before_derived_processing_and_survives_queue_failure(
 
 
 def test_an_embedding_failure_completes_enrichment_and_leaves_vectors_to_the_repair_sweep(isolated_db, monkeypatch):
-    from thoughtpins import library
-    from thoughtpins.db import DocumentSource, Memory, RawEntry
-    from thoughtpins.library_enrichment import run_document_enrichment
+    from thoughtpins import jobs, library
+    from thoughtpins.config import config
+    from thoughtpins.db import DocumentSource, IngestionJob, Memory, RawEntry
+    from thoughtpins.library_enrichment import stage_document_enrichment
     from thoughtpins.store import get_session
     from thoughtpins.users import register_user
     from thoughtpins.utils import local_today
 
     monkeypatch.setattr(library, "_extract_document_graph", lambda *a, **k: {"entities_created": 0})
     monkeypatch.setattr(library, "_mirror_document_to_graph_backend", lambda *a, **k: None)
+    for target in (config, type(config)):
+        monkeypatch.setattr(target, "VECTOR_INDEX_ON_INGEST", True)
 
     class VectorStore:
-        def add(self, ids, texts, metadata):
+        def embed_documents(self, texts):
             raise ConnectionError("fixture embedding provider out of credit")
 
     monkeypatch.setattr("thoughtpins.memory.vector_store.get_vector_store", lambda: VectorStore())
@@ -91,12 +102,16 @@ def test_an_embedding_failure_completes_enrichment_and_leaves_vectors_to_the_rep
             status="processed",
         )
         session.add(source)
+        session.flush()
+        job = stage_document_enrichment(session, source)
         session.commit()
+        owner_id, job_id, source_id = owner.id, job.id, source.id
 
-        result = run_document_enrichment(session, user_id=owner.id, document_id=source.id)
+    jobs.run_ingestion_job(job_id, owner_id)
 
-        assert result == {"type": "library_enrichment", "entry_id": raw.id}
-        assert source.metadata_json["enrichment_status"] == "completed"
+    with get_session() as session:
+        assert session.get(IngestionJob, job_id).status == "completed"
+        assert session.get(DocumentSource, source_id).metadata_json["enrichment_status"] == "completed"
 
 
 def test_enrichment_cannot_read_another_owners_source(isolated_db, monkeypatch):

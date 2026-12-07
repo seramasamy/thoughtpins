@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from loguru import logger
 from sqlalchemy.orm import Session
 
-from thoughtpins.db import DocumentSource, IngestionJob, Memory, RawEntry
+from thoughtpins.db import DocumentSource, IngestionJob, RawEntry
 from thoughtpins.users import lock_active_user_for_write
 
 
@@ -60,7 +59,6 @@ def dispatch_document_enrichment(session: Session, job: IngestionJob) -> None:
 def run_document_enrichment(session: Session, *, user_id: str, document_id: str) -> dict:
     from thoughtpins import library
     from thoughtpins.crypto import maybe_decrypt_text
-    from thoughtpins.memory.vector_store import get_vector_store
 
     lock_active_user_for_write(session, user_id)
     document = (
@@ -83,20 +81,9 @@ def run_document_enrichment(session: Session, *, user_id: str, document_id: str)
         if stats:
             metadata["graph_extraction"] = stats
         library._mirror_document_to_graph_backend(session, document, raw, text, status=document.status)
-    memories = session.query(Memory).filter(Memory.user_id == user_id, Memory.raw_entry_id == raw.id).all()
-    if memories:
-        try:
-            get_vector_store().add(
-                [row.id for row in memories],
-                [row.text for row in memories],
-                [{"user_id": user_id} for _row in memories],
-            )
-        except Exception as exc:
-            # Vectors are derived state: the repair sweep indexes what is missing,
-            # and retrying the job would only repeat the graph extraction.
-            logger.warning(
-                "Vector indexing for source {} left to the repair sweep ({})", document_id, type(exc).__name__
-            )
+    # No vectors are written here. The memories above are not committed yet, so
+    # the runner indexes the entry after its commit, as a save does: live rows
+    # only, under the account lock, with no lock held across the provider call.
     metadata["enrichment_status"] = "completed"
     document.metadata_json = metadata
     lock_active_user_for_write(session, user_id)

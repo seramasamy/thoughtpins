@@ -158,6 +158,89 @@ def test_a_reindex_removes_what_it_wrote_for_a_memory_deleted_meanwhile(store, m
     assert store.missing_ids([memory_id]) == [memory_id]
 
 
+def _staged_enrichment(user_id: str, memory_id: str) -> str:
+    from thoughtpins.db import DocumentSource, Memory
+    from thoughtpins.library_enrichment import stage_document_enrichment
+    from thoughtpins.store import get_session
+
+    with get_session() as session:
+        memory = session.get(Memory, memory_id)
+        source = DocumentSource(
+            user_id=user_id,
+            raw_entry_id=memory.raw_entry_id,
+            title="Fixture",
+            source_type="text",
+            raw_text="fixture",
+            content_hash=uuid.uuid4().hex,
+            status="processed",
+        )
+        session.add(source)
+        session.flush()
+        job = stage_document_enrichment(session, source)
+        session.commit()
+        return job.id
+
+
+def test_document_enrichment_writes_no_vectors_inside_its_transaction(store, monkeypatch):
+    from thoughtpins import library
+    from thoughtpins.db import IngestionJob
+    from thoughtpins.library_enrichment import run_document_enrichment
+    from thoughtpins.store import get_session
+
+    monkeypatch.setattr(library, "_extract_document_graph", lambda *a, **k: {"entities_created": 0})
+    monkeypatch.setattr(library, "_mirror_document_to_graph_backend", lambda *a, **k: None)
+    user_id, memory_id = _account_with_memory()
+    job_id = _staged_enrichment(user_id, memory_id)
+
+    with get_session() as session:
+        document_id = session.get(IngestionJob, job_id).metadata_json["document_id"]
+        result = run_document_enrichment(session, user_id=user_id, document_id=document_id)
+        session.rollback()  # The runner's commit never happens.
+
+    assert result["type"] == "library_enrichment"
+    assert store.count() == 0
+
+
+def test_document_enrichment_is_indexed_after_its_commit_without_a_memory_deleted_meanwhile(store, monkeypatch):
+    from datetime import datetime, timezone
+
+    from thoughtpins import jobs, library
+    from thoughtpins.config import config
+    from thoughtpins.db import IngestionJob, Memory, RawEntry
+    from thoughtpins.store import get_session
+
+    for target in (config, type(config)):
+        monkeypatch.setattr(target, "VECTOR_INDEX_ON_INGEST", True)
+    monkeypatch.setattr(library, "_extract_document_graph", lambda *a, **k: {"entities_created": 0})
+    monkeypatch.setattr(library, "_mirror_document_to_graph_backend", lambda *a, **k: None)
+    user_id, kept_id = _account_with_memory()
+    with get_session() as session:
+        raw_entry_id = session.get(Memory, kept_id).raw_entry_id
+        deleted = Memory(user_id=user_id, raw_entry_id=raw_entry_id, memory_type="fact", text="Lent Priya the atlas")
+        session.add(deleted)
+        session.commit()
+        deleted_id = deleted.id
+    job_id = _staged_enrichment(user_id, kept_id)
+    schedule = jobs.schedule_entry_vector_index
+    seen: list[tuple[str, str, str]] = []
+
+    def entry_deleted_before_indexing(owner_id, entry_id):
+        with get_session() as session:
+            seen.append((owner_id, entry_id, session.get(IngestionJob, job_id).status))
+            session.get(Memory, deleted_id).valid_to = datetime.now(timezone.utc)
+            session.commit()
+        schedule(owner_id, entry_id)
+
+    monkeypatch.setattr(jobs, "schedule_entry_vector_index", entry_deleted_before_indexing)
+
+    jobs.run_ingestion_job(job_id, tenant_user_id=user_id)
+
+    with get_session() as session:
+        assert session.get(RawEntry, raw_entry_id) is not None
+    assert seen == [(user_id, raw_entry_id, "completed")]  # Called once, after the commit.
+    assert store.missing_ids([kept_id, deleted_id]) == [deleted_id]
+
+
 def test_a_failed_local_qdrant_start_releases_the_client_before_falling_back(monkeypatch, tmp_path):
     pytest.importorskip("qdrant_client")
     import qdrant_client
