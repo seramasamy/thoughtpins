@@ -106,13 +106,24 @@ def _write_for_owner(session: Session, vector_store, user_id: str, owned: list[t
     since a vector's payload holds its memory's text.
     """
     ids = [memory_id for memory_id, _, _ in owned]
+    # Embed before taking the lock, so no lock is held across the provider call.
+    vectors = vector_store.embed_documents([text for _, text, _ in owned])
     try:
         lock_active_user_for_write(session, user_id)
     except ValueError:
         session.rollback()  # The account is being deleted, with its vectors.
         return 0
-    vector_store.add(ids, [text for _, text, _ in owned], [metadata for _, _, metadata in owned])
-    session.commit()
+    try:
+        vector_store.add(
+            ids,
+            [text for _, text, _ in owned],
+            [metadata for _, _, metadata in owned],
+            vectors=vectors,
+        )
+        session.commit()
+    except Exception:
+        session.rollback()  # Release the share lock before the failure propagates.
+        raise
     live = {row[0] for row in session.query(Memory.id).filter(Memory.id.in_(ids), Memory.valid_to.is_(None))}
     session.rollback()
     vanished = [memory_id for memory_id in ids if memory_id not in live]

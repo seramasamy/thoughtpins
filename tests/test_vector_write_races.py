@@ -65,6 +65,35 @@ def _close_account(user_id: str) -> None:
         session.commit()
 
 
+def test_a_reindex_embeds_before_taking_the_account_lock(store, monkeypatch):
+    from thoughtpins.memory import reindex
+
+    user_id, _ = _account_with_memory()
+    events: list[str] = []
+    real_embed = store.embed_documents
+    real_add = store.add
+
+    def recording_embed(texts):
+        events.append("embed")
+        return real_embed(texts)
+
+    def recording_lock(session, uid):
+        events.append("lock")
+
+    def recording_add(ids, texts, metadata=None, **kwargs):
+        events.append("add")
+        assert kwargs.get("vectors") is not None  # vectors precomputed, not embedded under the lock
+        return real_add(ids, texts, metadata, **kwargs)
+
+    monkeypatch.setattr(store, "embed_documents", recording_embed)
+    monkeypatch.setattr(store, "add", recording_add)
+    monkeypatch.setattr(reindex, "lock_active_user_for_write", recording_lock)
+
+    reindex.reindex_vectors(user_id=user_id, reset=False)
+
+    assert events == ["embed", "lock", "add"]
+
+
 def test_document_indexing_writes_nothing_for_a_closed_account(store):
     from thoughtpins import library
 

@@ -9,7 +9,10 @@ class FakeVectorStore:
         self.deleted: list[str] = []
         self.reset_called = False
 
-    def add(self, ids, texts, metadata=None):
+    def embed_documents(self, texts):
+        return [[float(len(text))] for text in texts]
+
+    def add(self, ids, texts, metadata=None, vectors=None):
         self.added.append((list(ids), list(texts)))
 
     def delete(self, ids):
