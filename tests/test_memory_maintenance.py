@@ -151,6 +151,9 @@ async def test_undo_restores_superseded_memory(isolated_db, monkeypatch):
             content_hash=hash_text("undo old"),
             telegram_chat_id="undo-chat",
             processed_status="completed",
+            # Undo takes the newest entry, then the larger random id. Saved in one
+            # flush, the two could share a timestamp and the undo pick either.
+            created_at_utc=datetime(2026, 5, 24, 9, 0),
         )
         correction_raw = RawEntry(
             user_id=user.id,
@@ -158,6 +161,7 @@ async def test_undo_restores_superseded_memory(isolated_db, monkeypatch):
             content_hash=hash_text("undo correction"),
             telegram_chat_id="undo-chat",
             processed_status="completed",
+            created_at_utc=datetime(2026, 5, 25, 9, 0),
         )
         session.add_all([old_raw, correction_raw])
         session.flush()
