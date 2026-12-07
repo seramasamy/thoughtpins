@@ -231,7 +231,7 @@ def test_public_legal_pages_are_available_without_auth(isolated_db):
     client = TestClient(app)
     expected = {
         "/privacy": [
-            "last updated: July 13, 2026",
+            "last updated: December 7, 2026",
             "Contact Info",
             "User Content",
             "cross-app tracking",
