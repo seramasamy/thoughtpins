@@ -29,19 +29,34 @@ app, a FastAPI backend, and an Obsidian-compatible vault. Five destinations —
 **Recap, People, Chat, Places, and Pins** — keep the experience consistent across
 screens. Android has a separate client and build checks.
 
-**Status:** the hosted web app at [thoughtpins.com](https://thoughtpins.com) is
-an early beta with open registration. The iOS and Android clients live in this
-repository and are checked in CI, but neither is released, and no app-store
-submission is active.
+<img src="docs/assets/demo/thought-pins-demo.gif" alt="A 45-second walkthrough on the live site with a fictional account: saving a note, the dated entries, asking when a budget is due and getting the corrected Monday deadline, the person card the answer came from, and the account export." width="100%">
 
-<img src="site/assets/product-chat-desktop.png" alt="The Thought Pins desktop web app, with a conversation workspace and the five primary destinations." width="100%">
+*45 seconds on the live service, recorded 8 December 2026 with a fictional
+account that was deleted afterwards. [Full-quality video](docs/assets/demo/thought-pins-demo.mp4) ·
+[Mobile and desktop previews](https://thoughtpins.com/#product).*
 
-*Product capture uses a fictional account. [Mobile and desktop previews](https://thoughtpins.com/#product).*
+### Project status: v1.0.0, complete
 
-The project is in active development. Source, automated checks, and setup
-instructions are public; hosted availability and store distribution are
-separate release decisions. See [validation and limits](#validation-and-limits)
-for what the evidence supports.
+Thought Pins is finished as a self-contained project (v1.0.0, December 2026)
+and is kept running as it is; changes from here are limited to fixes.
+
+- **What runs:** the hosted web app at [thoughtpins.com](https://thoughtpins.com),
+  an early beta with open registration, and everything in this repository:
+  the backend, web app, background workers, and the tests and checks CI runs.
+- **What is measured:** a [published retrieval study](docs/research/2026-09-retrieval/README.md)
+  that replays without an API key. On 182 held-out LongMemEval questions, the
+  model-assisted ranker put every supporting source in the top five for 178,
+  against 153 for tuned BM25. The same model reranking tuned BM25's candidates
+  reached 169, so the gain belongs to the model-assisted system as a whole,
+  not to the local scorer.
+- **What is not established:** use by anyone besides the author, answer
+  accuracy, and the iOS and Android clients, which are built and tested here
+  but not released. The hosted service keeps no database backups.
+- **Left running unattended:** what can change on its own over the years, and
+  the setting that fixes each, is in [Long-term operation](docs/operations/LONG_TERM_OPERATION.md).
+
+Source, automated checks, and setup instructions are public. See
+[validation and limits](#validation-and-limits) for what the evidence supports.
 
 ### Capture in the web app
 
