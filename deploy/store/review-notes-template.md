@@ -1,6 +1,6 @@
 # Thought Pins Review Notes
 
-Status (7 December 2026): on hold. Nothing is submitted to the App Store or Google Play, and the apps are not released. This template is kept for a future submission; check it against the code before using it. The hosted web app is an invite-only private beta, so a review account must be admitted (redeemed invite) before review.
+Status (7 December 2026): on hold. Nothing is submitted to the App Store or Google Play, and the apps are not released. This template is kept for a future submission; check it against the code before using it. The hosted web app is an early beta with open registration (`INVITE_ONLY=false`); if the gate is turned on before a submission, the review account must redeem an invite first.
 
 Thought Pins is a private memory and journaling app. The review build should exercise the same public product surface that a normal user sees: account creation, login, chat, journal capture, article/document ingestion, memory cards, export, and account deletion.
 

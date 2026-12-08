@@ -30,7 +30,7 @@ app, a FastAPI backend, and an Obsidian-compatible vault. Five destinations —
 screens. Android has a separate client and build checks.
 
 **Status:** the hosted web app at [thoughtpins.com](https://thoughtpins.com) is
-a private, invite-only beta. The iOS and Android clients live in this
+an early beta with open registration. The iOS and Android clients live in this
 repository and are checked in CI, but neither is released, and no app-store
 submission is active.
 

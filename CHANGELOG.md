@@ -99,8 +99,11 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
     until account deletion).
   - **Store wording on a web-only service:** references to a public store
     configuration, the iOS app and submitted builds now describe the hosted
-    service, and the README states that the native apps are not released and
-    the web app is an invite-only beta. The homepage says so too.
+    service, and the README states that the native apps are not released.
+  - **Registration is open.** For a few hours on 7 December the homepage,
+    README and store files said signing up needed an invite code. Production
+    runs with `INVITE_ONLY=false` and `/v1/client-config` reports
+    `invite_required: false`, so they now say registration is open.
   - **Providers are named,** through a link from the privacy policy and AI
     disclosure to the data page.
   - **Security reports:** SECURITY.md pointed to GitHub private reporting,

@@ -9,7 +9,7 @@
     "submission_status":  {
                               "state":  "on_hold",
                               "as_of":  "2026-12-07",
-                              "note":  "Nothing is submitted to the App Store or Google Play, and the apps are not released. The hosted web app is an invite-only private beta. This packet is kept for a future submission; check it against the code before using it.",
+                              "note":  "Nothing is submitted to the App Store or Google Play, and the apps are not released. The hosted web app is an early beta with open registration. This packet is kept for a future submission; check it against the code before using it.",
                               "store_urls_note":  "store_targets.ios.store_url uses a placeholder app ID (id0000000000) and the Play URL has no published listing. They are kept because they must match IOS_STORE_URL and ANDROID_STORE_URL in .env.production.example; replace both together once real listings exist."
                           },
     "official_references":  {

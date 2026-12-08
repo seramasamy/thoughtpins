@@ -39,13 +39,11 @@ References let users check the underlying material; AI answers can be wrong.
 review@thoughtpins.com — current password in the Sign-In Information fields.
 Verify the credentials and fictional demo content first.
 The backend must remain available throughout review. No sample file or purchase
-is required. The service is invite-only: a new account must redeem an invite
-code. Before sending, confirm the review account is admitted and add how a
-reviewer gets a code. Native provider buttons appear only when configured.
+is required. Registration is open; no invite code is required. Native
+provider buttons appear only when configured for that app.
 
 Try:
-- Sign in, or register a separate account; it shows AI-processing consent,
-  then the invite-code screen.
+- Sign in, or register a separate account; it shows AI-processing consent.
 - Chat: ask “What do you remember about Maya?” and inspect the cited record.
 - Open Recap, People, Places and Pins. Capture can save a note, source or file.
 - Tap the microphone, allow recording and speak an invented note. Ordinary
@@ -146,12 +144,10 @@ from it — "What do you remember about Maya?" returns a grounded answer citing
 Atlas Cafe and the copper lantern. The screenshots in `screenshots/` are that
 account, on production.
 
-**Historical (superseded): the invite gate was off in August and September
-2026.** Production is invite-only now, so this paragraph and the reviewer walk
-below no longer describe the service. At the time it was confirmed at the
-endpoint the app actually calls: `/v1/client-config` reported
-`invite_required: false`, and for the demo account `/v1/invites/status`
-reported:
+**The invite gate is off** (`INVITE_ONLY=false` since 2026-08-23; rechecked
+7 December 2026), confirmed at the endpoint the app actually calls.
+`/v1/client-config` reports `invite_required: false`, and for the demo account
+`/v1/invites/status` reported:
 
 ```json
 {"invite_required": false, "invite_redeemed": false, "admitted": true,
@@ -180,26 +176,23 @@ now suppresses Google unless Apple sign-in is also available, so the sign-in
 screen offers email and password only. To offer Google, configure Apple sign-in
 and set `oauth_apple_enabled` — they then appear together.
 
-### The invite gate before a submission
+### Turning the invite gate back on
 
-Production is invite-only now. `invites.admitted()` returns `True` for every
-account only while `INVITE_ONLY` is false; with the gate on, an account must
-redeem a code unless it is an admin (`src/thoughtpins/invites.py`). Neither
-`create_invite_code` nor `redeem` consults the flag, so codes stay mintable and
-redeemable either way.
-
-Before any submission, choose one:
-
-- **Keep the gate on.** The demo account needs a redeemed invite
-  (`seed_review_account` mints and redeems one when the gate is on) **and** the
-  notes need a paragraph explaining the wall. A reviewer who registers, hits a
-  wall, and finds no explanation files a 2.1 rejection.
-- **Open registration.** One variable and a redeploy:
+`invites.admitted()` returns `True` for every account while `INVITE_ONLY` is
+false; with the gate on, an account must redeem a code unless it is an admin
+(`src/thoughtpins/invites.py`). Neither `create_invite_code` nor `redeem`
+consults the flag, so codes stay mintable and redeemable; they are simply not
+required. One variable and a redeploy:
 
 ```bash
-railway variables --service api --set "INVITE_ONLY=false"
+railway variables --service api --set "INVITE_ONLY=true"
 railway redeploy --service api --yes
 ```
+
+If you do that before submitting, the demo account needs a redeemed invite
+(`seed_review_account` mints and redeems one when the gate is on) **and** the
+notes need a paragraph explaining the wall. A reviewer who registers, hits a
+wall, and finds no explanation files a 2.1 rejection.
 
 ### Before you submit
 
