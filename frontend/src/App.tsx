@@ -53,9 +53,13 @@ export default function App() {
   const [aiConsentState, setAiConsentState] = useState<"loading" | "required" | "accepted">("loading");
   const [invite, setInvite] = useState<InviteStatusResponse | null>(null);
   const [inviteState, setInviteState] = useState<"loading" | "resolved">("loading");
+  // Bumped by a sign-in or sign-out, not by a token renewal: the checks keyed on
+  // it belong to an account, and a renewed session is still the same account.
+  const [sessionEpoch, setSessionEpoch] = useState(0);
   usePointerLight();
 
   const token = session?.accessToken || "";
+  const hasSession = Boolean(session);
   const localMode = configLoaded && clientConfig?.auth_required === false && !session;
   const canUseApp = Boolean(session || clientConfig?.auth_required === false);
   const maintenanceMessage = clientConfig?.maintenance_mode
@@ -66,17 +70,31 @@ export default function App() {
     sessionRef.current = next;
     setSessionState(next);
     saveSession(next);
+    setSessionEpoch((epoch) => epoch + 1);
     if (!next) setMe(null);
   }, []);
+
+  // A renewal swaps the tokens of the same account. Re-running the consent and
+  // invite checks here put the app behind the loading screen and unmounted every
+  // open screen, so a renewal mid-sentence erased the unsent chat draft.
+  const renewSession = useCallback((next: ApiSession | null) => {
+    if (!next) {
+      setSession(null);
+      return;
+    }
+    sessionRef.current = next;
+    setSessionState(next);
+    saveSession(next);
+  }, [setSession]);
 
   useEffect(() => {
     sessionRef.current = session;
   }, [session]);
 
   useEffect(() => {
-    configureApiSession({ get: () => sessionRef.current, set: setSession });
+    configureApiSession({ get: () => sessionRef.current, set: renewSession });
     return () => configureApiSession(null);
-  }, [setSession]);
+  }, [renewSession]);
 
   useEffect(() => {
     let mounted = true;
@@ -134,12 +152,13 @@ export default function App() {
       setAiConsentState("accepted");
       return () => { mounted = false; };
     }
-    if (!session) {
+    const current = sessionRef.current;
+    if (!current) {
       setAiConsentState("loading");
       return () => { mounted = false; };
     }
     setAiConsentState("loading");
-    api.preferences(token)
+    api.preferences(current.accessToken)
       .then((preferences) => {
         if (!mounted) return;
         const acceptance = preferences.legal_acceptances?.ai_disclosure;
@@ -151,7 +170,7 @@ export default function App() {
         setAiConsentState("required");
       });
     return () => { mounted = false; };
-  }, [configLoaded, legalVersion, localMode, session, token]);
+  }, [configLoaded, legalVersion, localMode, hasSession, sessionEpoch]);
 
   // Private launch. Asked for on its own rather than folded into /v1/me so the
   // answer is never cached alongside identity, and so redeeming a code updates
@@ -159,18 +178,19 @@ export default function App() {
   useEffect(() => {
     let mounted = true;
     if (!configLoaded) return () => { mounted = false; };
-    if (localMode || !session) {
+    const current = sessionRef.current;
+    if (localMode || !current) {
       setInvite(null);
       setInviteState("resolved");
       return () => { mounted = false; };
     }
     setInviteState("loading");
-    api.inviteStatus(token)
+    api.inviteStatus(current.accessToken)
       .then((next) => { if (mounted) setInvite(next); })
       .catch(() => { if (mounted) setInvite(null); })
       .finally(() => { if (mounted) setInviteState("resolved"); });
     return () => { mounted = false; };
-  }, [configLoaded, localMode, session, token]);
+  }, [configLoaded, localMode, hasSession, sessionEpoch]);
 
   const logout = async () => {
     if (session?.refreshToken) await run(() => api.logout(session.refreshToken));
