@@ -58,11 +58,21 @@ def vault_staging_directory(root: Path) -> Iterator[Path]:
 
 
 def package_vault(vault: Path, target: Path) -> Path:
+    """Write the ZIP beside the target and swap it in only once it is complete.
+
+    Writing the target in place meant a failure partway through replaced the
+    last complete export with a readable archive missing files.
+    """
     target.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as package:
-        for path in sorted(vault.rglob("*")):
-            if path.is_file():
-                package.write(path, path.relative_to(vault).as_posix())
+    partial = target.with_name(f".{target.name}.{uuid4().hex}.partial")
+    try:
+        with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as package:
+            for path in sorted(vault.rglob("*")):
+                if path.is_file():
+                    package.write(path, path.relative_to(vault).as_posix())
+        os.replace(partial, target)
+    finally:
+        partial.unlink(missing_ok=True)
     return target
 
 

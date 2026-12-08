@@ -673,3 +673,37 @@ def test_vault_stress_harness_offline_cleans_temp(tmp_path):
     assert payload["validation"]["ok"] is True
     assert payload["isolated_check"]["ok"] is True
     assert not temp_root.exists()
+
+
+def test_a_failed_repackage_keeps_the_previous_complete_export(tmp_path, monkeypatch):
+    import zipfile
+
+    from thoughtpins.vault.export_support import package_vault
+
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "a.md").write_text("first", encoding="utf-8")
+    (vault / "b.md").write_text("second", encoding="utf-8")
+    target = tmp_path / "exports" / "vault.zip"
+    package_vault(vault, target)
+    complete = target.read_bytes()
+
+    write = zipfile.ZipFile.write
+    calls = {"n": 0}
+
+    def fails_on_the_second_file(self, *args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise OSError("fixture disk full")
+        return write(self, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "write", fails_on_the_second_file)
+    try:
+        package_vault(vault, target)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("the fixture failure should propagate")
+
+    assert target.read_bytes() == complete
+    assert sorted(p.name for p in target.parent.iterdir()) == ["vault.zip"]
