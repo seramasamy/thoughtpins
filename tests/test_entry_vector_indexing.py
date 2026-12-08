@@ -435,3 +435,37 @@ def test_production_rejects_an_unbounded_repair_interval(monkeypatch) -> None:
 
     assert "VECTOR_REPAIR_INTERVAL_SECONDS must be 0 (off) or between 60 and 86400." in problems
     assert "VECTOR_REPAIR_LOOKBACK_HOURS must be at least 1." in problems
+
+
+def test_a_refused_full_repair_stays_due_for_the_next_heartbeat(monkeypatch):
+    pytest.importorskip("celery")
+    from thoughtpins.config import config
+
+    monkeypatch.setattr(config, "CELERY_BROKER_URL", "memory://")
+    monkeypatch.setattr(config, "CELERY_RESULT_BACKEND", "cache+memory://")
+    import thoughtpins.worker as worker
+
+    sent: list[list] = []
+    broker_up = [False]
+    clock = [5_000.0]
+
+    def send_task(name, args, queue):
+        if not broker_up[0]:
+            raise ConnectionError("fixture broker unavailable")
+        sent.append(args)
+
+    monkeypatch.setattr(worker.celery_app, "send_task", send_task)
+    monkeypatch.setattr(worker.time, "monotonic", lambda: clock[0])
+    for target in (config, type(config)):
+        monkeypatch.setattr(target, "VECTOR_INDEX_ON_INGEST", True)
+        monkeypatch.setattr(target, "VECTOR_REPAIR_INTERVAL_SECONDS", 900)
+        monkeypatch.setattr(target, "VECTOR_REPAIR_LOOKBACK_HOURS", 72)
+    monkeypatch.setattr(worker, "_last_vector_repair_monotonic", None)
+    monkeypatch.setattr(worker, "_last_full_vector_repair_monotonic", None)
+
+    assert not worker.dispatch_vector_repair_if_due(full=True)  # worker_ready, broker down
+    clock[0] += 60
+    broker_up[0] = True
+    # The next heartbeat queues the full pass the refused one owed, not a 72-hour one.
+    assert worker.dispatch_vector_repair_if_due()
+    assert sent == [[None]]

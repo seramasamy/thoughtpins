@@ -127,6 +127,14 @@ def dispatch_vector_repair_if_due(*, full: bool = False) -> bool:
         celery_app.send_task("thoughtpins.repair_entry_vectors", args=[lookback_hours], queue=config.CELERY_QUEUE_NAME)
     except Exception as exc:
         logger.warning("Vector repair was not queued ({})", type(exc).__name__)
+        # Nothing was queued, so nothing ran: undo this attempt's bookkeeping,
+        # or a refused full pass counts as done and the next one is a day away.
+        # The next heartbeat retries, so the retry rate is the heartbeat's.
+        with _vector_repair_lock:
+            if _last_vector_repair_monotonic == now:
+                _last_vector_repair_monotonic = last
+            if full and _last_full_vector_repair_monotonic == now:
+                _last_full_vector_repair_monotonic = last_full
         return False
     return True
 
