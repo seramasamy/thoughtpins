@@ -69,9 +69,9 @@ def client_url_problems() -> list[str]:
 def client_version_problems() -> list[str]:
     """Refuse a deploy that would nag every user to install a version that does not exist.
 
-    RECOMMENDED_IOS_VERSION defaults to API_VERSION, whose own default is a
-    release-candidate string ("1.0.0-rc.1"). Production is serving exactly that
-    today. A shipping 1.0.0 build compares as *older* than 1.0.0-rc.1 under
+    RECOMMENDED_IOS_VERSION defaults to API_VERSION, whose default was a
+    release-candidate string ("1.0.0-rc.1") until v1.0.0, and an operator can
+    still set one. A shipping 1.0.0 build compares as *older* than 1.0.0-rc.1 under
     semver, so the update prompt would fire on day one, for everyone, pointing
     at a build nobody can install.
 

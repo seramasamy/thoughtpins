@@ -18,8 +18,8 @@ Official store references checked on 2026-07-14:
 ## Version Tracks
 
 - API contract: `/v1`, stable through the first public launch.
-- Backend implementation: `API_VERSION`, currently `1.0.0-rc.1` for the local
-  release candidate.
+- Backend implementation: `API_VERSION`, `1.0.0` since the v1.0.0 release
+  (December 2026).
 - Web app: built from the same repo and served at `/app`.
 - iOS app: native `CFBundleShortVersionString` `1.0.0` plus monotonically
   increasing build string, currently `1` in the unsigned source target.
@@ -54,10 +54,11 @@ Official store references checked on 2026-07-14:
 
 ## Candidate And Public Versions
 
-- Local source/backend/web candidate: `v1.0.0-rc.1`. This identifies the
-  coordinated v1 feature set without claiming signed-store or public-service
-  proof.
-- Coordinated source/backend/web release: `v1.0.0` only after the exact staging
-  artifact, signed native builds, and TestFlight/Play internal tests pass.
+- Source/backend/web release: `v1.0.0` (December 2026), the finished state of
+  the project, deployed at thoughtpins.com. It covers the backend, web app and
+  workers. It makes no store claim: the native apps have no signed builds or
+  TestFlight/Play tests and are not released.
+- Earlier candidate: `v1.0.0-rc.1`, the same feature set before the v1.0.0
+  fixes.
 - iOS: `1.0.0` with build `1`.
 - Android: `versionName 1.0.0`, `versionCode 1`.

@@ -35,7 +35,7 @@ def production_smoke_env() -> dict[str, str]:
             "TRANSCRIPTION_API_KEY": "ci-transcription-key",
             "TRANSCRIPTION_BASE_URL": "https://api.openai.com/v1",
             "TRANSCRIPTION_MODEL": "whisper-1",
-            "API_VERSION": "1.0.0-rc.1",
+            "API_VERSION": "1.0.0",
             "PRIVACY_POLICY_URL": "https://thoughtpins.com/privacy",
             "TERMS_URL": "https://thoughtpins.com/terms",
             "SUPPORT_URL": "https://thoughtpins.com/support",
@@ -44,12 +44,11 @@ def production_smoke_env() -> dict[str, str]:
             "MIN_IOS_VERSION": "1.0.0",
             "MIN_ANDROID_VERSION": "1.0.0",
             "MIN_WEB_VERSION": "1.0.0",
-            # Explicit, never left to the API_VERSION fallback. That default is
-            # a release-candidate string ("1.0.0-rc.1") which sorts *above* a
-            # shipping 1.0.0 under semver, so every user on day one would be
-            # prompted to install a version that was never published.
-            # Production is serving exactly that today; validate_production.py
-            # now refuses a deploy that leaves it that way.
+            # Explicit, never left to the API_VERSION fallback. Before v1.0.0
+            # that default was a release-candidate string ("1.0.0-rc.1"), which
+            # sorts *above* a shipping 1.0.0 under semver, so every user would
+            # have been prompted to install a version that was never published.
+            # validate_production.py refuses a deploy that recommends one.
             "RECOMMENDED_IOS_VERSION": "1.0.0",
             "RECOMMENDED_ANDROID_VERSION": "1.0.0",
             "RECOMMENDED_WEB_VERSION": "1.0.0",

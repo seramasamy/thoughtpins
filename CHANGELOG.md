@@ -5,8 +5,30 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
 
 ## [Unreleased]
 
+Nothing yet. v1.0.0 is the finished state of the project and is kept as it is.
+
+## [1.0.0] - 2026-12-08
+
+The finished state of the project, deployed at thoughtpins.com. Everything
+since 0.2.0 is below. In short:
+- a pinned, offline local encoder;
+- a published retrieval study that replays without an API key, and the
+  corrections to how retrieval is measured;
+- account deletion that reaches every store;
+- offline drafts scoped to their owner;
+- public pages that say what the service does;
+- a guide to running it unattended.
+
 ### Added
 
+- A 45-second demo recorded on the live service with a fictional account
+  that was then deleted (`docs/assets/demo/`), shown at the top of the README
+  with a project-status section: what runs, what is measured, and what is
+  not established.
+- `docs/operations/LONG_TERM_OPERATION.md`: what stays fixed in a deployment
+  left running without code changes, what can change on its own (a retired
+  model, a removed vector cluster, a lapsed key, plan or domain), how each
+  shows up, and the setting that fixes it.
 - A per-case ranking digest. `scripts/ranking_fingerprint.py --cases-output`
   writes each rerank's order, and `--compare BASE HEAD` names the reranks
   that changed between two runs, with where each first differs. A changed
@@ -374,6 +396,12 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
 
 ### Changed
 
+- Version 1.0.0, from 1.0.0-rc.1, in the backend, the web app, the API
+  contract and the lock files. `docs/release/RELEASE_VERSIONING.md` defines
+  v1.0.0 as the source, backend and web release; the native apps are not
+  released.
+- Dependabot opens no version-update pull requests (`open-pull-requests-limit:
+  0`); GitHub security alerts still arrive.
 - The ranker reads each candidate's evidence once instead of three times.
   Its lexical, phrase and proximity signals each tokenised the evidence, and
   the lexical signal recomputed the other two, so every candidate was
