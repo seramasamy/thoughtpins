@@ -7,9 +7,9 @@ import type { IngestResponse } from "../../types";
 import { EmptyState, IconButton, KeyValue, PrimaryButton, SecondaryButton, StatusPill } from "../../components/ui";
 import { truncate } from "../../components/format";
 import { useExclusiveAction } from "../../components/useExclusiveAction";
-import { EncryptedDraftQueue, browserStorage, syncDraftQueue, type CaptureDraft, type DraftSyncSummary } from "../../core";
+import { EncryptedDraftQueue, browserStorage, isRetryableDraft, removeUnownedDrafts, syncDraftQueue, type CaptureDraft, type DraftSyncSummary } from "../../core";
 
-export function CaptureView({ token, run }: ScreenProps) {
+export function CaptureView({ token, run, ownerId }: ScreenProps & { ownerId: string | null }) {
   const [text, setText] = useState("");
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const [drafts, setDrafts] = useState<CaptureDraft[]>([]);
@@ -18,10 +18,13 @@ export function CaptureView({ token, run }: ScreenProps) {
   const [lastResult, setLastResult] = useState<IngestResponse | null>(null);
   const { pending, perform } = useExclusiveAction();
 
+  // Drafts belong to the account that wrote them, so the queue waits for it.
   const queue = useMemo(() => {
     const storage = browserStorage();
-    return storage ? new EncryptedDraftQueue(storage) : null;
-  }, []);
+    if (!storage || !ownerId) return null;
+    removeUnownedDrafts(storage);
+    return new EncryptedDraftQueue(storage, ownerId);
+  }, [ownerId]);
 
   const refreshDrafts = useCallback(async () => {
     setDrafts(queue ? await queue.list() : []);
@@ -138,7 +141,7 @@ export function CaptureView({ token, run }: ScreenProps) {
             <h2>Local Draft Queue</h2>
             <p>Notes kept on this device when a save could not reach the server.</p>
           </div>
-          <SecondaryButton onClick={syncQueued} disabled={!queue || !drafts.some((draft) => ["queued", "failed"].includes(draft.status))}>
+          <SecondaryButton onClick={syncQueued} disabled={!queue || !drafts.some((draft) => isRetryableDraft(draft))}>
             <RefreshCw size={15} />
             Sync queued
           </SecondaryButton>

@@ -10,6 +10,7 @@ import { VaultTransferPanel } from "./VaultTransferPanel";
 import { VoiceArchivePanel } from "./VoiceArchivePanel";
 import { LegalAcceptancesPanel, type LegalDocument, type LegalLinks } from "./LegalAcceptancesPanel";
 import { applyThemeMode, THEME_MODES, useTheme, type ThemeMode } from "../../core/theme";
+import { EncryptedDraftQueue, browserStorage } from "../../core";
 
 const WEB_INSTALL_KEY = "thoughtpins.web_installation.v1";
 const THEME_LABELS: Record<ThemeMode, string> = { auto: "Auto (system)", light: "Light", dark: "Dark" };
@@ -99,7 +100,11 @@ export function AccountView({ token, me, run, logout, localMode, legalVersion, l
   const doDelete = async () => {
     if (localMode || confirm !== "DELETE") return;
     const result = await run(() => api.deleteAccount(token), "Account deleted");
-    if (result) await logout();
+    if (!result) return;
+    // The account is gone, so its unsent drafts on this device go with it.
+    const storage = browserStorage();
+    if (storage && me?.id) await new EncryptedDraftQueue(storage, me.id).clear();
+    await logout();
   };
 
   return (

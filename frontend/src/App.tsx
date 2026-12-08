@@ -271,7 +271,7 @@ export default function App() {
       {view === "places" && <MemoryView token={token} run={run} initialSection="places" lockedSection />}
       {view === "pins" && <PinsView token={token} run={run} />}
       {view === "memory" && <MemoryView token={token} run={run} />}
-      {view === "capture" && <CaptureView token={token} run={run} />}
+      {view === "capture" && <CaptureView token={token} run={run} ownerId={localMode ? "local" : me?.id ?? null} />}
       {view === "library" && <LibraryView token={token} run={run} />}
       {view === "entries" && <EntriesView token={token} run={run} />}
       {view === "jobs" && <JobsView token={token} run={run} />}

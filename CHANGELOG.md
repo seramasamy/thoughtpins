@@ -94,6 +94,23 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
     the store cannot be reached.
   - **A failed vault export keeps the previous complete archive.** The ZIP
     is written beside the target and swapped in only when complete.
+  - **Offline drafts belong to the account that wrote them.** The web
+    app kept one draft queue per browser: a later account on the same
+    browser could see or send an earlier writer's unsent drafts. The queue
+    is now stored under the account's id, which a token renewal does not
+    change; account deletion clears it; drafts queued before this change,
+    whose owner nothing records, are removed rather than shown to the next
+    sign-in.
+  - **An interrupted draft sync can be retried.** A reload mid-sync left
+    the draft marked "submitting" with the retry button disabled. After two
+    minutes it counts as interrupted and is sent again with its original
+    idempotency key.
+  - **A full draft queue refuses instead of dropping.** At 250 unsent drafts
+    the queue silently discarded the oldest; it now keeps them all and
+    leaves the new note in the editor with a message.
+  - **A token renewal no longer erases the chat draft.** Renewing the same
+    account's session re-ran the consent and invite checks, which unmounted
+    the open screen.
   - **A refused full vector repair stays due.** The scheduler recorded the
     pass before the queue accepted it, so a broker outage at start-up
     deferred the next full pass by a day.
