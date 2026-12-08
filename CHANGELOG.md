@@ -84,6 +84,19 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
 
 ### Fixed
 
+- Fixes from an independent engineering review of `2fd95fb`.
+  - **Account deletion removes every vector the account owns.** It deleted
+    vectors only by the memory ids SQL still listed. A vector left behind by
+    a failed entry deletion had lost its row, so it survived account
+    deletion with the memory's text in its payload, which the data page said
+    could not happen. Deletion now also purges by the payload's `user_id` in
+    every collection generation, and still refuses to report success when
+    the store cannot be reached.
+  - **A failed vault export keeps the previous complete archive.** The ZIP
+    is written beside the target and swapped in only when complete.
+  - **A refused full vector repair stays due.** The scheduler recorded the
+    pass before the queue accepted it, so a broker outage at start-up
+    deferred the next full pass by a day.
 - The public pages now match what the hosted service does.
   - **Backups.** The privacy and account-deletion pages promised encrypted
     backups kept for up to 14 days. The hosted service keeps no database

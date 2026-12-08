@@ -443,11 +443,7 @@ class VectorStore:
         else:
             # Qdrant
             backend = self._require_object_backend()
-            query_filter = None
-            if user_id:
-                from qdrant_client.models import FieldCondition, Filter, MatchValue
-
-                query_filter = Filter(must=[FieldCondition(key="user_id", match=MatchValue(value=user_id))])
+            query_filter = _owner_filter(user_id) if user_id else None
             if hasattr(backend, "search"):
                 results = backend.search(
                     collection_name=self._collection_name,
@@ -511,6 +507,25 @@ class VectorStore:
                     collection_name=collection_name,
                     points_selector=point_ids,
                 )
+
+    def delete_owner(self, user_id: str) -> None:
+        """Delete every vector whose payload's user_id (the field search filters on)
+        names this account, in every generation, including ones no SQL row lists."""
+        if not user_id:
+            raise ValueError("A user id is required to delete an account's vectors")
+        if hasattr(self, "_faiss_index"):
+            owned = zip(self._faiss_ids, self._faiss_metadata, strict=True)
+            self.delete([tid for tid, meta in owned if meta.get("user_id") == user_id])
+        elif isinstance(self._backend, str) and self._backend == "memory":
+            self._inmemory_vectors = [item for item in self._inmemory_vectors if item[3].get("user_id") != user_id]
+        elif hasattr(self, "_collection"):
+            self._collection.delete(where={"user_id": user_id})
+        elif self._backend is not None and not isinstance(self._backend, str):
+            from qdrant_client.models import FilterSelector
+
+            selector = FilterSelector(filter=_owner_filter(user_id))
+            for collection_name in self._qdrant_collection_names():
+                self._backend.delete(collection_name=collection_name, points_selector=selector)
 
     def missing_ids(self, ids: list[str]) -> list[str]:
         """Return the ids that have no vector in the active index, in input order."""
@@ -611,6 +626,12 @@ class VectorStore:
         if backend is None or isinstance(backend, str):
             raise RuntimeError("Vector backend is not initialized")
         return backend
+
+
+def _owner_filter(user_id: str) -> Any:
+    from qdrant_client.models import FieldCondition, Filter, MatchValue
+
+    return Filter(must=[FieldCondition(key="user_id", match=MatchValue(value=user_id))])
 
 
 def _prepare_qdrant_sqlite_thread_setting() -> None:

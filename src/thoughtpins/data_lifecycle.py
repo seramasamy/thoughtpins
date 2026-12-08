@@ -300,16 +300,19 @@ def delete_user_data(session: Session, user_id: str) -> dict[str, int]:
     with session.no_autoflush:
         user = session.query(User).filter(User.id == user_id).with_for_update().first()
     memory_ids = [row[0] for row in session.query(Memory.id).filter(Memory.user_id == user_id).all()]
-    if memory_ids:
-        try:
-            from thoughtpins.memory.vector_store import get_vector_store
+    try:
+        from thoughtpins.memory.vector_store import get_vector_store
 
-            get_vector_store().delete(memory_ids)
-        except Exception as exc:
-            session.rollback()
-            raise DataDeletionUnavailable(
-                "Derived memory cleanup is temporarily unavailable; the account was not deleted."
-            ) from exc
+        store = get_vector_store()
+        # By id for the memories SQL still lists, then by owner for anything an
+        # earlier entry deletion failed to remove: its row is gone, its text is not.
+        store.delete(memory_ids)
+        store.delete_owner(user_id)
+    except Exception as exc:
+        session.rollback()
+        raise DataDeletionUnavailable(
+            "Derived memory cleanup is temporarily unavailable; the account was not deleted."
+        ) from exc
 
     # An auxiliary graph backend can hold episodes that the relational cascades
     # below will never reach, because ingestion writes to it directly. Refuse the
