@@ -4,8 +4,12 @@ Notes for a future release. **Nothing here is wired up.** No billing code,
 no plan field, no checkout, no store purchase surface exists, and
 `scripts/check_free_launch.py` fails the build if any of that appears.
 
-The only part live today is the free-tier spend cap, which is configuration on
-an existing metering system (`src/thoughtpins/usage.py`), not commerce.
+The only part live today is the free-tier spend threshold, which is
+configuration on an existing metering system (`src/thoughtpins/usage.py`), not
+commerce. It is a threshold, not a hard reservation: each metered call checks the
+month's recorded spend before it starts and records its own cost when it
+finishes, so calls already in flight when the threshold is reached still
+complete and can carry spend past it by their cost.
 
 ## Shape
 
@@ -14,7 +18,7 @@ allows, so a paying user funds their own usage and nothing more.
 
 | Tier | Price | Monthly AI spend allowance | State |
 |---|---|---|---|
-| **Free** | $0 | $5.00 | Live (cap enforced by config) |
+| **Free** | $0 | $5.00 | Live (threshold checked before each call) |
 | **Sustain** | $5 / month | $5.00 | Not built |
 | **Sustain Plus** | $10 / month | $10.00 | Not built |
 
