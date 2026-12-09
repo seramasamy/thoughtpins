@@ -44,7 +44,7 @@ provider buttons appear only when configured for that app.
 
 Try:
 - Sign in, or register a separate account; it shows AI-processing consent.
-- Chat: ask “What do you remember about Maya?” and inspect the cited record.
+- Chat: ask “What do you remember about Maya?” and open the related person card.
 - Open Recap, People, Places and Pins. Capture can save a note, source or file.
 - Tap the microphone, allow recording and speak an invented note. Ordinary
   audio is discarded after transcription; the optional voice archive is disabled.

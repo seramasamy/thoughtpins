@@ -1,6 +1,6 @@
 # Long-term operation
 
-Written for v1.0.0 (December 2026), for a hosted deployment left running with no
+Written for v1.0.x (December 2026), for a hosted deployment left running with no
 code changes. It lists what stays fixed, what can change on its own over the
 years, how each change shows up, and the setting that fixes it. None of the
 fixes below needs a code change.
@@ -10,8 +10,11 @@ fixes below needs a code change.
 - **The software.** Container base images are pinned by digest in the
   `Dockerfile`. Python packages are pinned with hashes in `uv.lock` and
   `requirements-prod.lock`, and frontend packages in `frontend/package-lock.json`.
-  A rebuild of the same commit installs the same software for as long as those
-  registries keep the published artifacts.
+  The three operating-system packages for OCR (`tesseract-ocr`,
+  `tesseract-ocr-eng`, `jbig2dec`) install from the Debian index at build time,
+  so a rebuild can bring newer versions of those. The running image keeps its
+  exact versions until the next build, and its digest identifies it for a
+  rollback.
 - **The local encoder.** Its model files are in the repository with SHA-256
   pins; nothing is downloaded at run time.
 - **Releases.** A deploy goes only through `scripts/deploy_railway.py`, which
@@ -28,11 +31,11 @@ redeploys that service, so set it on both.
 
 | What happens | What you notice | What to do |
 | --- | --- | --- |
-| The AI model provider retires the chat or extraction model | Chat answers with an error. New entries still save, but no memories are extracted; their jobs retry, then stop. | Set `LLM_MODEL` to a current model from the same provider. If `LLM_FALLBACK_MODEL` or `LLM_EXTRACTION_MODEL` is set, update it too. |
-| OpenAI retires `text-embedding-3-small` | Saving still works. Search keeps answering from its keyword, phrase, graph and entry channels, without meaning-based matches. | Set `OPENAI_EMBEDDING_MODEL` to a current embedding model. The model name is part of the index identity, so the service starts a new collection, and the worker's repair pass re-embeds every memory (one embedding call per memory). |
-| OpenAI retires `whisper-1` | Voice notes fail to transcribe. Text capture is unaffected. | Set `TRANSCRIPTION_MODEL` to a current transcription model. |
-| A provider key is revoked or runs out of credit | The same symptoms as a retired model, for that provider. | Replace `LLM_API_KEY` or `OPENAI_API_KEY`, or add credit. |
-| The Qdrant Cloud cluster is suspended or removed | Search answers from the other channels; `/ready` reports `vector` not ok, so a new deploy fails its health check while the running one keeps serving. | Create a cluster, set `QDRANT_URL` and `QDRANT_API_KEY`, and redeploy. The worker runs a full repair pass at start and re-indexes every memory from PostgreSQL. |
+| The AI model provider retires the chat or extraction model | Chat answers with an error. New entries still save; their processing retries three times over a few minutes, then shows as failed under Processing activity. | Choose a current, compatible model from the same provider. **First** add its input and output prices to `LLM_PRICING_JSON`: in production the server refuses to start while a configured model has no price. Then set `LLM_MODEL`, and `LLM_FALLBACK_MODEL` or `LLM_EXTRACTION_MODEL` if they are set. Retry failed entries from Processing activity. |
+| OpenAI retires `text-embedding-3-small` | Saving still works. Search keeps answering from its keyword, phrase, graph and entry channels, without meaning-based matches. | Set `OPENAI_EMBEDDING_MODEL` to a current embedding model. The model name is part of the index identity, so the service starts a new collection. The worker's full repair pass, at start-up and then once a day, re-embeds the memories in batches (pages of 128, up to ten minutes per pass). A large index takes several passes; restarting the worker starts another. |
+| OpenAI retires `whisper-1` | Voice notes fail to transcribe. Text capture is unaffected. | Set `TRANSCRIPTION_MODEL` to a current transcription model. Voice uses its own key, `TRANSCRIPTION_API_KEY`. |
+| A provider key is revoked or runs out of credit | The same symptoms as a retired model, for that capability only. | Replace whichever key that capability uses (`LLM_API_KEY` for chat and extraction, `OPENAI_API_KEY` for embeddings, `TRANSCRIPTION_API_KEY` for voice), or add credit. |
+| The Qdrant Cloud cluster is suspended or removed | Search answers from the other channels; `/ready` reports `vector` not ok, so a new deploy fails its health check while the running one keeps serving. | First check in the Qdrant console whether the cluster can be reactivated. If it was deleted, create one, set `QDRANT_URL` and `QDRANT_API_KEY` on both services, keep the same embedding model, and redeploy. The worker's full repair pass (at start-up, then daily) rebuilds the index from PostgreSQL in batches; the worker logs report scanned, missing and indexed counts. A ready, empty index is not yet a recovered one. |
 | Resend stops sending | "Email me a sign-in link" stops working. Password and Google sign-in are unaffected. | Replace `RESEND_API_KEY`, or ignore it. |
 | Google changes OAuth requirements | "Continue with Google" may stop working. Email and password still work. | Review the OAuth client in Google Cloud. |
 | The Sentry project is removed | Error reports stop arriving. The service is unaffected. | Replace `SENTRY_DSN`, or remove it. |
@@ -55,12 +58,30 @@ redeploys that service, so set it on both.
   version-update pull requests, so none pile up while the project is unchanged.
   GitHub still sends security alerts. Acting on one takes a single pull request,
   a green CI run, and `scripts/deploy_railway.py`.
-- **The daily heartbeat** (`.github/workflows/production-heartbeat.yml`) only
-  reports; the service does not depend on it. GitHub turns off scheduled
-  workflows in a repository with no activity for 60 days. Re-enable it from the
-  Actions tab if you want the daily check back.
+- **The daily heartbeat** (`.github/workflows/production-heartbeat.yml`) checks
+  `/ready`, which also queries the vector store. The service does not depend
+  on it. GitHub turns off scheduled workflows in a repository with no activity
+  for 60 days; re-enable it from the Actions tab if you want the daily check
+  back.
 
-## A yearly check (about ten minutes)
+## Monitoring and keeping the vector store active
+
+- **`/ready` checks the database, Redis, the worker and the vector store.** It
+  does not call the AI providers. Providers usually announce model retirements
+  to account holders ahead of time, so keep those inboxes read.
+- **For continuous monitoring without GitHub,** point a free external uptime
+  checker at `https://thoughtpins.com/ready` with the keyword `"ready"`. It
+  replaces the yearly check below, except for the question asked in Chat.
+- **Qdrant's free tier suspends idle clusters.** Qdrant's documentation says a
+  free cluster with no use for a week is suspended, and one not reactivated
+  within four weeks is deleted. Two things use the cluster regularly: the
+  worker's full repair pass checks every stored memory once a day, and each
+  `/ready` request queries it (the heartbeat daily, or an uptime checker every
+  few minutes). With no memories stored and no checker, nothing would. Check
+  the cluster's tier and status in the Qdrant console once; a paid cluster has
+  no such policy.
+
+## A yearly check (about ten minutes; an uptime checker alerts on steps 1 and 3 by itself)
 
 1. Open `https://thoughtpins.com/ready`. Expect `"status": "ready"` with `db`,
    `redis`, `worker` and `vector` all `ok`.

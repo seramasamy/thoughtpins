@@ -22,14 +22,15 @@ in case anyone else found it useful and wanted to use or adapt it.
 
 Thought Pins turns journal notes, conversations, voice notes, and saved reading
 into a connected record of people, places, events, and ideas. Ask about a past
-moment, inspect its source, or export your own record as plain files.
+moment in Chat, review the related memories and the entries they came from in
+People, Places or your entries, or export your own record as plain files.
 
 The product includes a responsive React web app, a native SwiftUI iPhone/iPad
 app, a FastAPI backend, and an Obsidian-compatible vault. Five destinations —
 **Recap, People, Chat, Places, and Pins** — keep the experience consistent across
 screens. Android has a separate client and build checks.
 
-<img src="docs/assets/demo/thought-pins-demo.gif" alt="A 45-second walkthrough on the live site with a fictional account: saving a note, the dated entries, asking when a budget is due and getting the corrected Monday deadline, the person card the answer came from, and the account export." width="100%">
+<img src="docs/assets/demo/thought-pins-demo.gif" alt="A 45-second walkthrough on the live site with a fictional account: saving a note, the dated entries, asking when a budget is due and getting the corrected Monday deadline, opening the related person card, and the account export." width="100%">
 
 *45 seconds on the live service, recorded 8 December 2026 with a fictional
 account that was deleted afterwards. [Full-quality video](docs/assets/demo/thought-pins-demo.mp4) ·
@@ -74,11 +75,9 @@ choice; new recordings default to the personal journal. Source browsing can
 page past the first 100 items and search titles, authors, and sites across the
 user's library. Incoming replies preserve the reader's position in chat history.
 
-The next product evidence should come from observed web capture/recall tasks
-with 5–10 consenting users and a separately scored end-to-end answer evaluation.
 Automated workflow checks and retrieval scores do not establish adoption,
-retention, transcription accuracy, or answer accuracy. Further native expansion
-and ranking complexity should follow measured failures in those workflows.
+retention, transcription accuracy, or answer accuracy; claims about those would
+need separate evidence.
 
 ## Alternatives, briefly
 

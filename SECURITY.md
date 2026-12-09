@@ -6,9 +6,9 @@ tenant isolation, authentication, data deletion, and release integrity.
 
 ## Supported Versions
 
-Before the first public release, only the current main development line is
-supported. After version 1.0, this table must be replaced with explicit support
-windows for released versions.
+Security reports are accepted for the current public release, v1.0.x. Fixes
+are best effort, and there is no fixed support end date. Earlier development
+snapshots are not supported.
 
 ## Reporting A Vulnerability
 
