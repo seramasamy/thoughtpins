@@ -56,6 +56,8 @@ export default function App() {
   // Bumped by a sign-in or sign-out, not by a token renewal: the checks keyed on
   // it belong to an account, and a renewed session is still the same account.
   const [sessionEpoch, setSessionEpoch] = useState(0);
+  const sessionEpochRef = useRef(0);
+  sessionEpochRef.current = sessionEpoch;
   usePointerLight();
 
   const token = session?.accessToken || "";
@@ -130,8 +132,11 @@ export default function App() {
 
   const refreshMe = useCallback(async () => {
     if (!canUseApp) return;
+    // A profile answered after a sign-out or account switch belongs to the old
+    // account; it must not label this one's drafts.
+    const epoch = sessionEpochRef.current;
     const result = await run(() => api.me(token));
-    if (result) setMe(result);
+    if (result && epoch === sessionEpochRef.current) setMe(result);
   }, [canUseApp, run, token]);
 
   useEffect(() => {

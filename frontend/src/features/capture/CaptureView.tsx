@@ -7,7 +7,7 @@ import type { IngestResponse } from "../../types";
 import { EmptyState, IconButton, KeyValue, PrimaryButton, SecondaryButton, StatusPill } from "../../components/ui";
 import { truncate } from "../../components/format";
 import { useExclusiveAction } from "../../components/useExclusiveAction";
-import { EncryptedDraftQueue, browserStorage, isRetryableDraft, removeUnownedDrafts, syncDraftQueue, type CaptureDraft, type DraftSyncSummary } from "../../core";
+import { EncryptedDraftQueue, INTERRUPTED_SUBMISSION_MS, browserStorage, isRetryableDraft, removeUnownedDrafts, syncDraftQueue, type CaptureDraft, type DraftSyncSummary } from "../../core";
 
 export function CaptureView({ token, run, ownerId }: ScreenProps & { ownerId: string | null }) {
   const [text, setText] = useState("");
@@ -33,6 +33,19 @@ export function CaptureView({ token, run, ownerId }: ScreenProps & { ownerId: st
   useEffect(() => {
     void refreshDrafts();
   }, [refreshDrafts]);
+
+  // A draft left "submitting" by an interrupted sync becomes retryable later.
+  // Render again at that moment, so an idle tab enables "Sync queued" itself.
+  const [retryClock, setRetryClock] = useState(0);
+  useEffect(() => {
+    const waits = drafts
+      .filter((draft) => draft.status === "submitting")
+      .map((draft) => Date.parse(draft.updatedAtUtc) + INTERRUPTED_SUBMISSION_MS - Date.now())
+      .filter((wait) => wait > 0);
+    if (!waits.length) return;
+    const timer = window.setTimeout(() => setRetryClock((tick) => tick + 1), Math.min(...waits) + 50);
+    return () => window.clearTimeout(timer);
+  }, [drafts, retryClock]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
