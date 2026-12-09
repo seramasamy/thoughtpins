@@ -94,7 +94,7 @@ def _is_public_https_url(value: str) -> bool:
 class Config:
     APP_NAME: str = _env("APP_NAME", "Thought Pins")
     ENVIRONMENT: str = _env("ENVIRONMENT", "development").lower()
-    API_VERSION: str = _env("API_VERSION", "1.0.1")
+    API_VERSION: str = _env("API_VERSION", "1.0.2")
     PRIVACY_POLICY_URL: str = _env("PRIVACY_POLICY_URL")
     TERMS_URL: str = _env("TERMS_URL")
     SUPPORT_URL: str = _env("SUPPORT_URL")

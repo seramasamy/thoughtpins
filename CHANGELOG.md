@@ -7,6 +7,23 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
 
 Nothing yet.
 
+## [1.0.2] - 2026-12-08
+
+A fix for long-term operation. No new features.
+
+### Fixed
+
+- **The worker keeps the vector store's cluster in use.** Qdrant Cloud
+  suspends a free cluster after a week without use and later deletes it. A
+  repair run reached the cluster only when it had memories to check: the
+  15-minute runs look back 72 hours, so they usually found none, and once no
+  memories were stored the daily full pass found none either. The only other
+  regular use was the GitHub heartbeat, which GitHub turns off after 60 days
+  without repository activity. Every repair run now reads the cluster (the
+  collection, and one point lookup, with no embedding call), so it stays in
+  use for as long as the worker runs. Each run's log line reports
+  `index_read`.
+
 ## [1.0.1] - 2026-12-08
 
 Fixes from an independent review of v1.0.0. No new features.
