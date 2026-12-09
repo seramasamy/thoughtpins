@@ -38,6 +38,8 @@ from thoughtpins.users import lock_active_user_for_write
 
 _REPAIR_PAGE_SIZE = 128
 _REPAIR_TIME_BUDGET_SECONDS = 600.0
+# Looked up by every repair run; no memory has this id.
+_INDEX_PROBE_ID = "vector-repair-probe"
 
 
 @dataclass
@@ -47,6 +49,7 @@ class VectorRepairStats:
     indexed: int = 0
     failed_accounts: int = 0
     complete: bool = True
+    index_read: bool = False
 
 
 def vector_metadata(memory: Memory) -> dict[str, Any]:
@@ -131,6 +134,7 @@ def repair_entry_vectors(
 
     stats = VectorRepairStats()
     store = get_vector_store()
+    stats.index_read = _read_index(store)
     since = None if lookback_hours is None else _utcnow() - timedelta(hours=lookback_hours)
     deadline = time.monotonic() + time_budget_seconds
     for user_id in _active_user_ids():
@@ -145,14 +149,33 @@ def repair_entry_vectors(
             stats.failed_accounts += 1
             logger.warning("Vector repair skipped one account ({})", type(exc).__name__)
     logger.info(
-        "Vector repair: scanned={}, missing={}, indexed={}, failed_accounts={}, complete={}",
+        "Vector repair: scanned={}, missing={}, indexed={}, failed_accounts={}, complete={}, index_read={}",
         stats.scanned,
         stats.missing,
         stats.indexed,
         stats.failed_accounts,
         stats.complete,
+        stats.index_read,
     )
     return stats
+
+
+def _read_index(store: Any) -> bool:
+    """Read the index once per run, whatever the run finds to repair. Never raises.
+
+    Qdrant Cloud suspends a free cluster after a week without use and later
+    deletes it. A run with no recent memories never reaches the index, so
+    without this read a quiet week leaves the cluster unused even though the
+    worker runs every few minutes. The count reads the collection and the
+    lookup reads its points; neither calls the embedding provider.
+    """
+    try:
+        store.count()
+        store.missing_ids([_INDEX_PROBE_ID])
+    except Exception as exc:
+        logger.warning("Vector index read failed ({})", type(exc).__name__)
+        return False
+    return True
 
 
 def _repair_account(

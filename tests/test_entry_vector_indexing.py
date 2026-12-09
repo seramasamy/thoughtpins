@@ -163,6 +163,45 @@ def test_a_failed_embedding_keeps_the_save_and_the_repair_sweep_indexes_it(clien
     assert again.scanned >= len(memory_ids) and again.missing == 0 and again.indexed == 0
 
 
+def test_every_repair_run_reads_the_index_even_with_nothing_to_repair(embedder, monkeypatch, loguru_lines):
+    """Qdrant Cloud suspends a free cluster after a week without use. The worker
+    runs a repair every 15 minutes, so each run reaching the index keeps the
+    cluster in use for as long as the worker runs."""
+    from thoughtpins.memory.entry_vectors import repair_entry_vectors
+
+    store = _store()
+    real_count, real_missing_ids = store.count, store.missing_ids
+    reads: list[str] = []
+
+    def count() -> int:
+        reads.append("collection")
+        return real_count()
+
+    def missing_ids(ids: list[str]) -> list[str]:
+        reads.append("points")
+        return real_missing_ids(ids)
+
+    monkeypatch.setattr(store, "count", count)
+    monkeypatch.setattr(store, "missing_ids", missing_ids)
+
+    quiet = repair_entry_vectors(lookback_hours=72)
+
+    assert quiet.scanned == 0 and quiet.index_read
+    assert reads == ["collection", "points"]
+    assert embedder["calls"] == 0, "the read must not depend on the embedding provider"
+
+    def suspended() -> int:
+        raise ConnectionError("fixture cluster suspended")
+
+    monkeypatch.setattr(store, "count", suspended)
+    unreachable = repair_entry_vectors(lookback_hours=72)
+
+    assert unreachable.complete and not unreachable.index_read
+    rendered = "\n".join(loguru_lines)
+    assert "Vector index read failed (ConnectionError)" in rendered
+    assert "index_read=False" in rendered
+
+
 def test_the_repair_sweep_leaves_memories_outside_its_lookback(client, embedder):
     from datetime import datetime, timedelta, timezone
 
@@ -357,6 +396,7 @@ def test_a_provider_failure_stores_no_zero_vector_and_search_returns_no_hits(emb
 def test_missing_ids_and_precomputed_vectors_on_local_qdrant(monkeypatch, tmp_path):
     pytest.importorskip("qdrant_client")
     from thoughtpins.config import config
+    from thoughtpins.memory.entry_vectors import _read_index
     from thoughtpins.memory.vector_store import VectorStore
 
     for target in (config, type(config)):
@@ -366,6 +406,8 @@ def test_missing_ids_and_precomputed_vectors_on_local_qdrant(monkeypatch, tmp_pa
     store = VectorStore()
     store.initialize()
     try:
+        # The repair run's read works on an empty collection, as on a quiet cluster.
+        assert _read_index(store)
         store.add(["kept"], ["a stored memory"], [{"user_id": "tenant"}], vectors=[[1.0, 0.0, 0.0]])
 
         assert store.missing_ids(["kept", "absent", "also-absent"]) == ["absent", "also-absent"]

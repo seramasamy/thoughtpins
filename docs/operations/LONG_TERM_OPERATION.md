@@ -72,14 +72,19 @@ redeploys that service, so set it on both.
 - **For continuous monitoring without GitHub,** point a free external uptime
   checker at `https://thoughtpins.com/ready` with the keyword `"ready"`. It
   replaces the yearly check below, except for the question asked in Chat.
-- **Qdrant's free tier suspends idle clusters.** Qdrant's documentation says a
-  free cluster with no use for a week is suspended, and one not reactivated
-  within four weeks is deleted. Two things use the cluster regularly: the
-  worker's full repair pass checks every stored memory once a day, and each
-  `/ready` request queries it (the heartbeat daily, or an uptime checker every
-  few minutes). With no memories stored and no checker, nothing would. Check
-  the cluster's tier and status in the Qdrant console once; a paid cluster has
-  no such policy.
+- **Qdrant's free tier suspends idle clusters, and the worker keeps this one in
+  use.** Qdrant's documentation says a free cluster with no use for a week is
+  suspended, and one not reactivated within four weeks is deleted; it does not
+  define "use". Since v1.0.2 every repair run reads the cluster, whether or not
+  it finds anything to repair: it reads the collection and looks up a point,
+  without calling the embedding provider. The worker starts a run every 15
+  minutes, so the cluster is in use for as long as the worker runs, with no
+  manual step. Each run's log line ends with `index_read=True`, or
+  `index_read=False` when the cluster did not answer. Each `/ready` request
+  also reads the cluster (the daily heartbeat, or an uptime checker), which is
+  a second, independent source of use. Keep `VECTOR_REPAIR_INTERVAL_SECONDS`
+  at its default of 900; setting it to 0 turns the repair runs off, and this
+  read with them. A paid cluster has no idle policy.
 
 ## A yearly check (about ten minutes; an uptime checker alerts on steps 1 and 3 by itself)
 
