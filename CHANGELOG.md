@@ -7,6 +7,19 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
 
 Nothing yet.
 
+## [1.0.3] - 2026-12-08
+
+A display fix in the web app. No new features.
+
+### Fixed
+
+- **Times loaded from the server show in the viewer's time zone.** The API
+  sends UTC timestamps without an offset, and the web app read them as local
+  time. After a reload, chat messages, entry dates and job times moved by the
+  viewer's offset: a message sent at 11:12 PM in New York showed as 4:12 AM,
+  under the next day. The web app now reads them as UTC. The API and the
+  native clients are unchanged.
+
 ## [1.0.2] - 2026-12-08
 
 A fix for long-term operation. No new features.
