@@ -284,6 +284,27 @@ def _purge_user_files(session: Session, user_id: str, user: User | None) -> None
         session.query(MagicLinkToken).filter(MagicLinkToken.email == user.email).delete(synchronize_session=False)
 
 
+def release_entry_references(session: Session, *, user_id: str, entry_id: str) -> None:
+    """Detach the rows that point at an entry about to be deleted.
+
+    Ingestion jobs and chat messages reference an entry without a cascade, so
+    deleting any entry a job had saved, which is every entry saved in the
+    background, failed its foreign key. Each linked job also gives up its own
+    copy of the text, and is closed so that no retry can store the entry again.
+    """
+    jobs = session.query(IngestionJob).filter(IngestionJob.user_id == user_id, IngestionJob.entry_id == entry_id)
+    for job in jobs.all():
+        job.entry_id = None
+        job.raw_text = ""
+        if job.status != "completed":
+            job.status = "completed"
+            job.error = "The entry was deleted."
+            job.finished_at_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+    session.query(ChatMessage).filter(ChatMessage.user_id == user_id, ChatMessage.raw_entry_id == entry_id).update(
+        {ChatMessage.raw_entry_id: None}, synchronize_session=False
+    )
+
+
 def delete_user_data(session: Session, user_id: str) -> dict[str, int]:
     """Delete all user-owned data and deactivate the user account.
 

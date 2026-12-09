@@ -13,6 +13,7 @@ from sqlalchemy import and_, or_
 from thoughtpins.audit import record_audit_event
 from thoughtpins.config import config
 from thoughtpins.crypto import maybe_decrypt_text
+from thoughtpins.data_lifecycle import release_entry_references
 from thoughtpins.db import IngestionJob, RawEntry
 from thoughtpins.importance import set_entry_importance
 from thoughtpins.ingestion.pipeline import process_message
@@ -593,6 +594,7 @@ def create_entries_router(
             memory_ids = [memory.id for memory in entry.memories]
             affected_entity_ids = entity_ids_for_entry(session, entry.id)
             delete_voice_assets_for_entry(session, user_id=user_id, raw_entry_id=entry.id)
+            release_entry_references(session, user_id=user_id, entry_id=entry.id)
             session.delete(entry)
             session.flush()
             refresh_entity_salience(

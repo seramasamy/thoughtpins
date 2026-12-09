@@ -13,7 +13,7 @@ from thoughtpins.chat.personality import get_active_profile
 from thoughtpins.chat.style_memory import CHAT_SOURCE, CHAT_STATUS, build_user_style_prompt
 from thoughtpins.config import config
 from thoughtpins.crypto import maybe_decrypt_text
-from thoughtpins.data_lifecycle import export_user_data
+from thoughtpins.data_lifecycle import export_user_data, release_entry_references
 from thoughtpins.db import Memory, RawEntry
 from thoughtpins.ingestion.pipeline import process_message
 from thoughtpins.llm.client import get_llm_client
@@ -253,6 +253,7 @@ async def cmd_undo(update, context) -> None:
         preview = maybe_decrypt_text(entry.raw_text)[:180]
         entry_id = entry.id
         delete_voice_assets_for_entry(session, user_id=user_id, raw_entry_id=entry.id)
+        release_entry_references(session, user_id=user_id, entry_id=entry.id)
         session.delete(entry)
         session.commit()
 
