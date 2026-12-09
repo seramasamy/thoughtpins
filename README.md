@@ -36,10 +36,10 @@ screens. Android has a separate client and build checks.
 account that was deleted afterwards. [Full-quality video](docs/assets/demo/thought-pins-demo.mp4) ·
 [Mobile and desktop previews](https://thoughtpins.com/#product).*
 
-### Project status: v1.0.0, complete
+### Project status: complete (v1.0.1)
 
-Thought Pins is finished as a self-contained project (v1.0.0, December 2026)
-and is kept running as it is; changes from here are limited to fixes.
+Thought Pins is finished as a self-contained project (v1.0, December 2026) and
+is kept running as it is. v1.0.1 and any later patch contain fixes only.
 
 - **What runs:** the hosted web app at [thoughtpins.com](https://thoughtpins.com),
   an early beta with open registration, and everything in this repository:

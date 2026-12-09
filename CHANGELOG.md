@@ -5,7 +5,45 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
 
 ## [Unreleased]
 
-Nothing yet. v1.0.0 is the finished state of the project and is kept as it is.
+Nothing yet.
+
+## [1.0.1] - 2026-12-08
+
+Fixes from an independent review of v1.0.0. No new features.
+
+### Fixed
+
+- **A provider outage no longer strands a saved entry.** When extraction hit
+  a temporary provider failure, the entry was saved and queued but its job was
+  marked completed, so nothing retried it, and a second delivery met the saved
+  text as a duplicate. The job now retries (three attempts, then a visible
+  dead letter under Processing activity), and each retry resumes the same
+  saved entry. An explicit retry of a failed entry re-extracts it, and startup
+  recovery resumes failed entries instead of storing a second copy.
+- **Deleting a single entry works for entries saved in the background.** Jobs
+  and chat messages referenced the entry without a cascade, so deleting any
+  entry a job had saved (every entry saved on the hosted service) failed with
+  a server error. Deletion now detaches them, clears the job's copy of the
+  text, and closes any job still waiting, so a retry cannot bring the entry
+  back.
+- **Two tabs saving offline drafts at once keep both.** Each save read and
+  rewrote the whole encrypted queue, so one of two simultaneous saves was
+  lost after both said "Saved locally". Writes now take turns across tabs,
+  only a writer creates the key, and an unreadable queue refuses a new draft
+  instead of being replaced.
+- An idle capture screen enables "Sync queued" when an interrupted draft
+  becomes retryable, and a profile answered after a sign-out or account switch
+  no longer labels the next account's drafts.
+
+### Changed
+
+- The operations guide covers pricing a new model in `LLM_PRICING_JSON`
+  before switching to it, the separate voice key, how the index is rebuilt,
+  reactivating a suspended Qdrant cluster, Qdrant's free-tier idle policy,
+  unpinned OCR system packages, and an external uptime check.
+- README, the security page and SECURITY.md: Chat answers are described
+  without implying inline citations; the hosted service is not described as
+  having backups; SECURITY.md states the v1.0.x support policy.
 
 ## [1.0.0] - 2026-12-08
 

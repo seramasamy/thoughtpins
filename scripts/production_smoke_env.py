@@ -35,7 +35,7 @@ def production_smoke_env() -> dict[str, str]:
             "TRANSCRIPTION_API_KEY": "ci-transcription-key",
             "TRANSCRIPTION_BASE_URL": "https://api.openai.com/v1",
             "TRANSCRIPTION_MODEL": "whisper-1",
-            "API_VERSION": "1.0.0",
+            "API_VERSION": "1.0.1",
             "PRIVACY_POLICY_URL": "https://thoughtpins.com/privacy",
             "TERMS_URL": "https://thoughtpins.com/terms",
             "SUPPORT_URL": "https://thoughtpins.com/support",

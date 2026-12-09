@@ -4657,7 +4657,7 @@
   "info": {
     "description": "AI journal companion backend: ingestion, query, reports, and memory graph. Errors use a consistent envelope documented at /v1/errors.",
     "title": "Thought Pins API",
-    "version": "1.0.0"
+    "version": "1.0.1"
   },
   "openapi": "3.1.0",
   "paths": {
