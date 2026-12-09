@@ -347,6 +347,27 @@ def recover_pending_jobs() -> int:
     return recovered
 
 
+def _record_result(job: IngestionJob, result: dict[str, Any], attempts: int) -> None:
+    """Map what processing returned onto the job, without committing."""
+    job.entry_id = result.get("entry_id") or None
+    job.error = result.get("error")
+    job.finished_at_utc = _utcnow()
+    if result.get("type") != "queued":
+        job.status = "completed" if result.get("type") != "error" else "failed"
+        return
+    # The entry is saved, but a provider outage stopped its processing. That is
+    # not a success: the relay delivers the job again and the next attempt
+    # resumes the same entry, until the attempts run out.
+    if attempts < config.INGESTION_MAX_RETRIES:
+        job.status = "retry"
+        return
+    job.status = "dead_letter"
+    metadata = dict(job.metadata_json or {})
+    metadata["dead_letter_at_utc"] = _utcnow().isoformat()
+    metadata["dead_letter_reason"] = str(result.get("error") or "Processing stayed unavailable.")[:1000]
+    job.metadata_json = metadata
+
+
 def run_ingestion_job(job_id: str, tenant_user_id: str | None = None) -> None:
     if config.is_production() and not tenant_user_id:
         raise RuntimeError("A tenant identity is required to process ingestion jobs")
@@ -407,11 +428,9 @@ def run_ingestion_job(job_id: str, tenant_user_id: str | None = None) -> None:
                     force_journal=metadata.get("force_journal") is True,
                     dedup_key=str(metadata.get("dedup_key") or ""),
                     user_importance=metadata.get("user_importance"),
+                    resume_entry_id=job.entry_id or "",
                 )
-            job.entry_id = result.get("entry_id") or None
-            job.status = "completed" if result.get("type") != "error" else "failed"
-            job.error = result.get("error")
-            job.finished_at_utc = _utcnow()
+            _record_result(job, result, attempts)
             owner_id, enriched_entry_id = job.user_id, job.entry_id
             session.commit()
             if result.get("type") == "library_enrichment" and enriched_entry_id:

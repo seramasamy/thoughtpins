@@ -55,6 +55,7 @@ def process_message(
     force_journal: bool = False,
     dedup_key: str = "",
     user_importance: int | None = None,
+    resume_entry_id: str = "",
 ) -> dict:
     """Classify and persist one message through the transactional ingestion service."""
     owner_user_id = _resolve_owner_user_id(
@@ -76,6 +77,7 @@ def process_message(
             force_journal=force_journal,
             dedup_key=dedup_key,
             user_importance=user_importance,
+            resume_entry_id=resume_entry_id,
         ),
         dependencies=IngestionDependencies(
             classify=classify_message,

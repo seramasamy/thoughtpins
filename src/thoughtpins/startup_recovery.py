@@ -49,7 +49,11 @@ def recover_orphaned_entries() -> None:
 
             retry_data["retries"] = attempts + 1
             entry.processing_error = json.dumps(retry_data)
+            entry_id = entry.id
             try:
+                # Resume this entry rather than ingest its text again: after 24
+                # hours the duplicate check no longer matches, and a fresh ingest
+                # would store a second copy beside the failed one.
                 process_message(
                     session,
                     entry.raw_text,
@@ -59,12 +63,16 @@ def recover_orphaned_entries() -> None:
                     telegram_chat_id=entry.telegram_chat_id or "",
                     author_user_id=entry.author_user_id or "",
                     is_private=entry.is_private,
+                    resume_entry_id=entry_id,
                 )
                 retried += 1
             except Exception as exc:
-                logger.warning("Retry failed for {}: {}", entry.id, type(exc).__name__)
+                logger.warning("Retry failed for {}: {}", entry_id, type(exc).__name__)
                 retry_data["last_error_type"] = type(exc).__name__
-                entry.processing_error = json.dumps(retry_data)
+            current = session.get(RawEntry, entry_id)
+            if current is not None and current.processed_status != "completed":
+                # Keep the attempt count, which a resumed attempt's own error replaced.
+                current.processing_error = json.dumps(retry_data)
 
         cutoff = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) - datetime.timedelta(hours=24)
         entities = (

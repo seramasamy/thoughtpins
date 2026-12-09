@@ -12,7 +12,7 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from thoughtpins.config import config
-from thoughtpins.crypto import encrypt_for_storage
+from thoughtpins.crypto import encrypt_for_storage, maybe_decrypt_text
 from thoughtpins.db import RawEntry
 from thoughtpins.importance import normalize_user_importance
 from thoughtpins.ingestion.postprocess import (
@@ -44,6 +44,15 @@ class IngestionOptions:
     force_journal: bool = False
     dedup_key: str = ""
     user_importance: int | None = None
+    # The entry an earlier attempt already saved. A retry resumes processing on
+    # it instead of meeting it as a duplicate and reporting success.
+    resume_entry_id: str = ""
+
+
+# A saved entry whose processing did not finish: a provider outage queued it,
+# or extraction or storage failed. Processing it again is safe, because a
+# failed attempt stores no memories.
+RESUMABLE_STATUSES = ("queued", "error")
 
 
 @dataclass(frozen=True)
@@ -83,33 +92,62 @@ class MessageIngestor:
         self.importance = normalize_user_importance(options.user_importance)
 
     def run(self) -> dict[str, Any]:
-        duplicate = self._duplicate_response()
-        if duplicate is not None:
-            return duplicate
-        routed = self._route_without_storage()
-        if routed is not None:
-            return routed
-        raw_entry = self._store_raw_entry()
-        private = self._private_response(raw_entry)
-        if private is not None:
-            return private
+        earlier = self._earlier_entry()
+        if earlier is not None:
+            if earlier.processed_status not in RESUMABLE_STATUSES or not self._claim(earlier):
+                return self._duplicate_response(earlier)
+            raw_entry = earlier
+        elif self.options.resume_entry_id:
+            # The entry this job saved was deleted; do not store it again.
+            return {"type": "skipped", "entry_id": None, "message": "The entry was deleted before processing finished."}
+        else:
+            routed = self._route_without_storage()
+            if routed is not None:
+                return routed
+            raw_entry = self._store_raw_entry()
+            private = self._private_response(raw_entry)
+            if private is not None:
+                return private
         extraction, failure = self._extract(raw_entry)
         if failure is not None or extraction is None:
             return failure or self._error_response(raw_entry, "ExtractionUnavailable")
         return self._persist(raw_entry, extraction)
 
-    def _duplicate_response(self) -> dict[str, Any] | None:
-        existing = (
+    def _earlier_entry(self) -> RawEntry | None:
+        """The entry this message already produced: named by a retrying job, or the
+        same owner's same text within the last 24 hours."""
+        query = self.session.query(RawEntry).filter(RawEntry.user_id == self.user_id)
+        if self.options.resume_entry_id:
+            return query.filter(RawEntry.id == self.options.resume_entry_id).first()
+        return query.filter(
+            RawEntry.content_hash == self.content_hash,
+            RawEntry.created_at_utc >= self.clock.utc - timedelta(hours=24),
+        ).first()
+
+    def _claim(self, entry: RawEntry) -> bool:
+        """Take an unfinished entry for processing; False if another delivery has it."""
+        claimed = (
             self.session.query(RawEntry)
             .filter(
+                RawEntry.id == entry.id,
                 RawEntry.user_id == self.user_id,
-                RawEntry.content_hash == self.content_hash,
-                RawEntry.created_at_utc >= self.clock.utc - timedelta(hours=24),
+                RawEntry.processed_status.in_(RESUMABLE_STATUSES),
             )
-            .first()
+            .update(
+                {RawEntry.processed_status: "processing", RawEntry.processing_error: None}, synchronize_session=False
+            )
         )
-        if existing is None:
-            return None
+        lock_active_user_for_write(self.session, self.user_id)
+        self.session.commit()
+        if claimed != 1:
+            return False
+        self.session.refresh(entry)
+        # Process the words that were saved, not the text this delivery carried.
+        self.text = maybe_decrypt_text(entry.raw_text)
+        logger.info("Resuming processing of entry {}", entry.id)
+        return True
+
+    def _duplicate_response(self, existing: RawEntry) -> dict[str, Any]:
         if self.importance is not None and existing.user_importance != self.importance:
             existing.user_importance = self.importance
             existing.importance_source = "ingest"
