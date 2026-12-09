@@ -20,6 +20,12 @@ A display fix in the web app. No new features.
   under the next day. The web app now reads them as UTC. The API and the
   native clients are unchanged.
 
+### Changed
+
+- The README demo is re-recorded on the fixed build with a new fictional
+  account. It shows both ways to save a note (typed into Chat, and written
+  as a journal entry) before the question that uses them.
+
 ## [1.0.2] - 2026-12-08
 
 A fix for long-term operation. No new features.
