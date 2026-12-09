@@ -1,6 +1,17 @@
+/**
+ * Server timestamps are UTC and arrive without an offset ("2026-12-09T04:12:33").
+ * JavaScript reads a bare date-time as local time, which moved every reloaded
+ * time by the viewer's offset. Values that carry an offset, and dates without a
+ * time, are left as they are.
+ */
+export function parseServerTime(value: string) {
+  const bare = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(value);
+  return new Date(bare ? `${value}Z` : value);
+}
+
 export function formatDate(value: string | null | undefined) {
   if (!value) return "none";
-  const date = new Date(value);
+  const date = parseServerTime(value);
   if (Number.isNaN(date.valueOf())) return value;
   return date.toLocaleString(undefined, {
     month: "short",
@@ -13,7 +24,7 @@ export function formatDate(value: string | null | undefined) {
 
 export function formatConversationDay(value: string | null | undefined, now = new Date()) {
   if (!value) return "";
-  const date = new Date(value);
+  const date = parseServerTime(value);
   if (Number.isNaN(date.valueOf())) return value;
   const day = new Date(date.getFullYear(), date.getMonth(), date.getDate()).valueOf();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).valueOf();
@@ -29,7 +40,7 @@ export function formatConversationDay(value: string | null | undefined, now = ne
 
 export function formatConversationTime(value: string | null | undefined) {
   if (!value) return "";
-  const date = new Date(value);
+  const date = parseServerTime(value);
   if (Number.isNaN(date.valueOf())) return value;
   return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
@@ -119,7 +130,7 @@ export function formatShortDate(value: string | null | undefined) {
   const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   const date = dateOnly
     ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
-    : new Date(value);
+    : parseServerTime(value);
   if (Number.isNaN(date.valueOf())) return value;
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }

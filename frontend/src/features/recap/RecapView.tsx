@@ -5,6 +5,7 @@ import type { ScreenProps } from "../../app/types";
 import type { EntriesPageResponse, EntryResponse, ReportResponse } from "../../types";
 import { ContentSkeleton, EmptyState, IconButton, Panel, StatusPill, useContentSwap } from "../../components/ui";
 import { ImportanceRating } from "../../components/ImportanceRating";
+import { parseServerTime } from "../../components/format";
 
 type RecapPeriod = "daily" | "weekly" | "monthly";
 
@@ -118,7 +119,7 @@ function RecapEntry({ entry }: { entry: EntryResponse }) {
 
 function isInsidePeriod(entry: EntryResponse, period: RecapPeriod) {
   const raw = entry.local_date || entry.created_at_utc;
-  const value = new Date(raw.includes("T") ? raw : `${raw}T12:00:00`);
+  const value = raw.includes("T") ? parseServerTime(raw) : new Date(`${raw}T12:00:00`);
   if (Number.isNaN(value.getTime())) return false;
   const start = periodStart(period);
   const end = new Date();
@@ -152,7 +153,7 @@ function emptyPeriodLabel(period: RecapPeriod) {
 }
 
 function friendlyDate(value: string) {
-  const date = new Date(value.includes("T") ? value : `${value}T12:00:00`);
+  const date = value.includes("T") ? parseServerTime(value) : new Date(`${value}T12:00:00`);
   if (Number.isNaN(date.getTime())) return value;
   return new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(date);
 }

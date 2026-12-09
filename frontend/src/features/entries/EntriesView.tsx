@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api";
 import type { ScreenProps } from "../../app/types";
 import type { EntriesPageResponse, EntryResponse } from "../../types";
-import { formatDate } from "../../components/format";
+import { formatDate, parseServerTime } from "../../components/format";
 import { ImportanceRating } from "../../components/ImportanceRating";
 import { ContentSkeleton, EmptyState, IconButton, Panel, PanelTitle, StatusPill, useContentSwap } from "../../components/ui";
 
@@ -91,7 +91,7 @@ function railDate(entry: EntryResponse) {
   const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
   const date = dateOnly
     ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
-    : new Date(raw);
+    : parseServerTime(raw);
   if (Number.isNaN(date.valueOf())) {
     return { day: formatDate(entry.created_at_utc), monthYear: "" };
   }

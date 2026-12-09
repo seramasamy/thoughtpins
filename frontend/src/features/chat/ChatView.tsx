@@ -4,7 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { api } from "../../api";
 import type { ScreenProps } from "../../app/types";
 import type { ChatMessageResponse, ChatResponse } from "../../types";
-import { formatConversationDay, formatConversationTime } from "../../components/format";
+import { formatConversationDay, formatConversationTime, parseServerTime } from "../../components/format";
 import { ChatGlyph, IconButton, PrimaryButton, SecondaryButton } from "../../components/ui";
 import { useChatSubmission, type ThreadMessage } from "./useChatSubmission";
 import { usePrivateRecall } from "./usePrivateRecall";
@@ -345,8 +345,8 @@ function startsConversationDay(messages: ThreadMessage[], index: number) {
   if (!current) return false;
   const previous = messages[index - 1]?.createdAt;
   if (!previous) return true;
-  const currentDate = new Date(current);
-  const previousDate = new Date(previous);
+  const currentDate = parseServerTime(current);
+  const previousDate = parseServerTime(previous);
   if (Number.isNaN(currentDate.valueOf()) || Number.isNaN(previousDate.valueOf())) return false;
   return currentDate.toDateString() !== previousDate.toDateString();
 }
