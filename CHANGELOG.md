@@ -5,7 +5,12 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
 
 ## [Unreleased]
 
-Nothing yet.
+Documentation only; no code changes.
+
+- The README demo is re-recorded to show recall rather than a follow-up. A
+  fictional Obsidian journal of eight notes dated 3 November to 6 December is
+  imported through the preview, and an empty chat answers three questions that
+  each combine several of those entries, including a date one entry changed.
 
 ## [1.0.3] - 2026-12-08
 

@@ -30,11 +30,12 @@ app, a FastAPI backend, and an Obsidian-compatible vault. Five destinations —
 **Recap, People, Chat, Places, and Pins** — keep the experience consistent across
 screens. Android has a separate client and build checks.
 
-<img src="docs/assets/demo/thought-pins-demo.gif" alt="A 48-second walkthrough on the live site with a fictional demo account: a note typed into Chat and a note written as a journal entry are both saved, the entry list shows them, Chat answers when a budget is due with the Monday deadline the Chat note set, the person card lists memories from all three notes, and the account export." width="100%">
+<img src="docs/assets/demo/thought-pins-demo.gif" alt="A 54-second walkthrough on the live site with a fictional demo account: an Obsidian journal of eight dated notes is previewed and imported, the entries keep their original dates, and an empty chat answers three questions that each need several of those entries (a birthday cake deadline, running progress over three runs, and a book club date that was moved), followed by the person cards built from the notes." width="100%">
 
-*48 seconds on the live service, recorded in December 2026 with a fictional
-demo account that was deleted afterwards. The waits while notes are processed
-are cut. [Full-quality video](docs/assets/demo/thought-pins-demo.mp4) ·
+*54 seconds on the live service, recorded in December 2026 with a fictional
+demo account that was deleted afterwards. The chat starts empty, so every
+answer comes from the imported entries. The waits while notes are processed
+and answers are written are cut. [Full-quality video](docs/assets/demo/thought-pins-demo.mp4) ·
 [Mobile and desktop previews](https://thoughtpins.com/#product).*
 
 ### Project status: complete (v1.0.3)
