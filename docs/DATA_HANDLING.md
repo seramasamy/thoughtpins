@@ -1,6 +1,6 @@
 # How your data is handled
 
-Written against the code and the hosted service's settings as of 7 December
+Written against the code and the hosted service's settings as of 10 December
 2026. Where something is not done yet, it says so. The legal terms are in the
 [privacy policy](https://thoughtpins.com/privacy).
 
@@ -62,7 +62,8 @@ Also:
 | iOS | The JSON export, saved as a file |
 | Android | **Not yet.** The app prepares the export but does not save it as a file |
 
-The server keeps your most recent vault export until you delete your account.
+A vault export is removed from the server once you download it; one you never
+download is removed when you next export.
 
 ## Deleting
 
@@ -78,9 +79,8 @@ or graph cleanup fails, your account is not deleted and you are asked to try
 again.** Leftover files are removed on a best-effort basis.
 Tests check that no table or column still holds your journal text afterwards.
 
-**Deleting one entry** removes it and everything extracted from it, with two
-known gaps:
-- **Its uploaded original stays** until you delete your account.
+**Deleting one entry** removes it and everything extracted from it, including a
+file uploaded with it, with one known gap:
 - **Removing its search vectors is best-effort.** If that step fails, they stay
   until account deletion.
 
@@ -110,8 +110,8 @@ documented or tested here. See [RUNNING.md](operations/RUNNING.md).
 
 - There is no private toggle in the web and mobile apps.
 - Android export doesn't produce a file.
-- Deleting an entry leaves its uploaded original, and possibly its search
-  vectors, until account deletion.
+- If removing a deleted entry's search vectors fails, they stay until account
+  deletion.
 - The apps ask for consent before AI processing, but the server does not check
   that consent itself.
 - Providers' data-use terms are not recorded in this repository.

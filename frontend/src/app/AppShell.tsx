@@ -5,6 +5,7 @@ import type { GlobalComposeMode, Notice, View } from "./types";
 import type { MeResponse } from "../types";
 import { BrandMark, ChatGlyph, IconButton, NoticeBanner, PrimaryButton } from "../components/ui";
 import { submitFormOnEnter } from "../components/keyboard";
+import { readLocal, writeLocal } from "../core/storage";
 import { toggleTheme, useResolvedTheme } from "../core/theme";
 
 type SidebarSide = "left" | "right";
@@ -39,7 +40,7 @@ export function AppShell({
   children: ReactNode;
 }) {
   const [utilityOpen, setUtilityOpen] = useState(false);
-  const [sidebarSide, setSidebarSide] = useState<SidebarSide>(() => localStorage.getItem("thoughtpins.sidebar.side") === "right" ? "right" : "left");
+  const [sidebarSide, setSidebarSide] = useState<SidebarSide>(() => readLocal("thoughtpins.sidebar.side") === "right" ? "right" : "left");
   const showGlobalComposer = view !== "chat";
   const userLabel = me?.display_name || me?.email || (localMode ? "Local memory" : "Your account");
   const libraryItem = UTILITY_NAV_ITEMS.find((item) => item.view === "library");
@@ -53,7 +54,7 @@ export function AppShell({
   const toggleSidebar = () => {
     const next = sidebarSide === "left" ? "right" : "left";
     setSidebarSide(next);
-    localStorage.setItem("thoughtpins.sidebar.side", next);
+    writeLocal("thoughtpins.sidebar.side", next);
   };
 
   useEffect(() => {

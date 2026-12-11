@@ -62,3 +62,14 @@
     grid-column: 2 / -1;
   }
 }
+
+/* Sign-in and consent panels are narrow at every viewport. Beside a long
+   reference the message was squeezed into a column a word wide. */
+.auth-panel .notice {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.auth-panel .notice-reference {
+  grid-column: 2;
+  grid-row: 2;
+}

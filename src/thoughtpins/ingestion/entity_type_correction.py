@@ -224,7 +224,9 @@ def _non_person_type(name_lower: str) -> str:
 
 
 def _contains_name_hint(name_lower: str, hints: Collection[str]) -> bool:
-    return any(hint in name_lower for hint in hints)
+    # A hint is a whole word, optionally plural: "Vincent" and "Lincoln" hold
+    # "inc" and "Samira" holds "ira", and none of them is a company or a topic.
+    return any(re.search(rf"(?<![a-z0-9]){re.escape(hint)}s?(?![a-z0-9])", name_lower) for hint in hints)
 
 
 def _person_indicator_near_entity(name_lower: str, raw_text: str) -> bool:

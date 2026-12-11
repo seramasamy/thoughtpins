@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from thoughtpins.config import config
@@ -158,8 +160,11 @@ def _keyword_candidate_memories(
         (token for token in analysis.tokens if len(token) >= 4),
         key=lambda token: (token not in analysis.high_value_tokens, -len(token), token),
     )[:6]
+    # Tokens are accent-folded ("francois"), which SQL ILIKE does not match in
+    # the stored "François"; probe a query's accented words as written as well.
+    accented = sorted({word for word in re.findall(r"\w{4,}", analysis.raw.lower()) if not word.isascii()})[:3]
     per_token_limit = min(100, max(25, candidate_limit // 4))
-    for token in targeted_tokens:
+    for token in [*targeted_tokens, *accented]:
         matches = (
             _memory_query(session, user_id=user_id, include_private=include_private)
             .filter(Memory.text.ilike(f"%{token}%"))
@@ -300,19 +305,28 @@ def _raw_entry_search(
         .limit(1000)
         .all()
     )
-    scored = [
-        (_token_score(entry.raw_text, query_tokens), entry)
-        for entry in entries
-        if not _raw_entry_fully_superseded(entry)
-    ]
+    superseded = _fully_superseded_entry_ids(session, [entry.id for entry in entries])
+    scored = [(_token_score(entry.raw_text, query_tokens), entry) for entry in entries if entry.id not in superseded]
     return [(entry, score) for score, entry in sorted(scored, key=lambda item: item[0], reverse=True) if score > 0.55][
         :limit
     ]
 
 
-def _raw_entry_fully_superseded(entry: RawEntry) -> bool:
-    memories = list(entry.memories or [])
-    return bool(memories) and all(memory.valid_to is not None for memory in memories)
+def _fully_superseded_entry_ids(session: Session, entry_ids: list[str]) -> set[str]:
+    """Entries with memories, every one of them superseded, in one query.
+
+    Reading ``entry.memories`` here cost a query per entry, up to a thousand
+    per search.
+    """
+    if not entry_ids:
+        return set()
+    rows = (
+        session.query(Memory.raw_entry_id)
+        .filter(Memory.raw_entry_id.in_(entry_ids))
+        .group_by(Memory.raw_entry_id)
+        .having(func.count(Memory.valid_to) == func.count(Memory.id))
+    )
+    return {row[0] for row in rows.all()}
 
 
 def _document_title_search(
@@ -380,7 +394,8 @@ def _graph_memory_expansion(
         if user_id:
             rel_q = rel_q.filter(Relationship.user_id == user_id)
         next_frontier: set[str] = set()
-        for rel in rel_q.limit(500).all():
+        # Ordered, so a graph larger than the cap always walks the same edges.
+        for rel in rel_q.order_by(Relationship.last_seen_at.desc(), Relationship.id).limit(500).all():
             next_frontier.add(rel.source_entity_id)
             next_frontier.add(rel.target_entity_id)
         next_frontier -= related_ids
@@ -404,15 +419,24 @@ def _matched_entity_ids(session: Session, query_tokens: set[str], *, user_id: st
     if user_id:
         q = q.filter(Entity.user_id == user_id)
     matches: list[str] = []
-    for entity in q.limit(5000).all():
+    for entity in q.order_by(Entity.id).limit(5000).all():
         aliases = entity.aliases_json or []
-        text = " ".join([entity.canonical_name, entity.type, *[str(alias) for alias in aliases]])
+        # Names and aliases only: matching the type meant "which project" named
+        # every project entity, and "person" every person.
+        text = " ".join([entity.canonical_name, *[str(alias) for alias in aliases]])
         if _token_score(text, query_tokens) > 0:
             matches.append(entity.id)
     return matches
 
 
-def graph_search_hits(session: Session, query: str, *, user_id: str | None, limit: int = 10):
+def graph_search_hits(
+    session: Session,
+    query: str,
+    *,
+    user_id: str | None,
+    limit: int = 10,
+    include_private: bool = False,
+):
     from thoughtpins.memory.graph_backend import GraphSearchHit
 
     query_tokens = _tokens(query)
@@ -426,8 +450,12 @@ def graph_search_hits(session: Session, query: str, *, user_id: str | None, limi
     )
     if user_id:
         rel_q = rel_q.filter(Relationship.user_id == user_id)
+    if not include_private:
+        # A relationship comes from the entry it was extracted from, so a private
+        # entry's relationships follow the same rule as its memories.
+        rel_q = rel_q.join(RawEntry, Relationship.raw_entry_id == RawEntry.id).filter(RawEntry.is_private == False)
     hits: list[GraphSearchHit] = []
-    for rel in rel_q.order_by(Relationship.last_seen_at.desc()).limit(limit * 2).all():
+    for rel in rel_q.order_by(Relationship.last_seen_at.desc(), Relationship.id).limit(limit * 2).all():
         source = rel.source_entity.canonical_name if rel.source_entity else rel.source_entity_id
         target = rel.target_entity.canonical_name if rel.target_entity else rel.target_entity_id
         text = f"{source} -[{rel.relation_type}]-> {target}"

@@ -26,8 +26,17 @@ def client(isolated_db):
 
 
 def _token(client: TestClient) -> str:
+    """A signed-in operator: request counts describe every account, so only admins read metrics."""
+    from thoughtpins.store import get_session
+    from thoughtpins.users import get_user_by_email
+
     email = "metrics-probe@thoughtpins.com"
     client.post("/v1/auth/register", json={"email": email, "password": PASSPHRASE})
+    with get_session() as session:
+        user = get_user_by_email(email, session=session)
+        assert user is not None
+        user.is_admin = True
+        session.commit()
     return client.post("/v1/auth/login", json={"identifier": email, "password": PASSPHRASE}).json()["access_token"]
 
 

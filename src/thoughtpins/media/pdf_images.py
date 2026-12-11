@@ -416,17 +416,18 @@ def _run(command: list[str], *, timeout: float) -> bytes:
             capture_output=True,
             timeout=timeout,
             check=True,
-            env=_decoder_environment(),
+            env=decoder_environment(),
         )
     except subprocess.TimeoutExpired as exc:
         raise DecodeTimeout(command[0]) from exc
     return result.stdout
 
 
-def _decoder_environment() -> dict[str, str]:
+def decoder_environment() -> dict[str, str]:
     # Decoders read untrusted bytes. They get what they need to start, and none
-    # of the server's database URLs, provider keys or DSNs.
-    keep = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "HOME")
+    # of the server's database URLs, provider keys or DSNs. TESSDATA_PREFIX
+    # only says where Tesseract's language files are.
+    keep = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "HOME", "TESSDATA_PREFIX")
     environment = {name: os.environ[name] for name in keep if name in os.environ}
     return {**environment, "LC_ALL": "C", "OMP_THREAD_LIMIT": "1"}
 

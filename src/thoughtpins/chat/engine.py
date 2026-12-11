@@ -20,7 +20,6 @@ from thoughtpins.chat.actions import (
 from thoughtpins.chat.actions import (
     _save_journal_turn as _save_journal_turn_action,
 )
-from thoughtpins.chat.conversation_state import CONVERSATION_CACHE, HISTORY_MAX_MESSAGES
 from thoughtpins.chat.edits import finalize_edited_branch, hold_replacement, prepare_edited_branch
 from thoughtpins.chat.memory_answer import answer_with_llm
 from thoughtpins.chat.models import ChatEngineResult, ChatRouteDecision
@@ -253,25 +252,26 @@ def execute_chat_message(
         )
 
     if msg_type in {"conversation", "query", "ambiguous"}:
-        _seed_prompt_history(key, durable_history)
+        # The size reported is the reply's own context. Building it again here
+        # just to measure it doubled the cost of every chat message.
+        reply_contexts: list[str] = []
         reply = generate_conversation_reply(
             routed_text,
             chat_id=key,
+            history=durable_history,
             user_id=user_id,
             session=session,
             include_private=include_private,
             telegram_message_id=message_id,
             author_user_id=author_user_id or user_id,
             chat_source=source[:32],
-        )
-        ctx = build_memory_context_package(
-            routed_text, session, chat_id=key, user_id=user_id, include_private=include_private
+            on_context=reply_contexts.append,
         )
         result = ChatEngineResult(
             status="replied",
             route_type="chat",
             reply=reply,
-            context_size_chars=len(ctx),
+            context_size_chars=len(reply_contexts[-1]) if reply_contexts else 0,
             metadata=_classification_meta(decision),
         )
         return _finalize_chat_result(
@@ -368,10 +368,10 @@ def execute_chat_message(
             message_id=message_id,
             author_user_id=author_user_id or user_id,
         )
-        _seed_prompt_history(key, durable_history)
         reply = generate_conversation_reply(
             routed_text,
             chat_id=key,
+            history=durable_history,
             user_id=user_id,
             session=session,
             include_private=include_private,
@@ -528,7 +528,3 @@ def _finalize_chat_result(
     lock_active_user_for_write(session, user_id)
     session.commit()
     return result
-
-
-def _seed_prompt_history(chat_id: str, history: list[dict[str, str]]) -> None:
-    CONVERSATION_CACHE[chat_id] = list(history[-HISTORY_MAX_MESSAGES:])

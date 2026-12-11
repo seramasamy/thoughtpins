@@ -242,7 +242,14 @@ def list_messages(
     page: int,
     limit: int,
     cursor: CursorPosition | None = None,
+    latest: bool = False,
 ) -> tuple[list[ChatMessage], int, bool]:
+    """One page of a conversation, always in the order the turns happened.
+
+    Pages count from the start by default. With ``latest`` they count back from
+    the newest turn instead, so a reopened chat shows where it left off rather
+    than how it began; ``has_next`` then means older turns remain.
+    """
     query = session.query(ChatMessage).filter(
         ChatMessage.user_id == user_id,
         ChatMessage.conversation_id == conversation_id,
@@ -251,18 +258,31 @@ def list_messages(
         ChatMessage.superseded_at_utc.is_(None),
     )
     total = query.count()
-    if cursor:
+    if cursor and latest:
+        query = query.filter(
+            or_(
+                ChatMessage.created_at_utc < cursor.occurred_at,
+                and_(ChatMessage.created_at_utc == cursor.occurred_at, ChatMessage.id < cursor.row_id),
+            )
+        )
+    elif cursor:
         query = query.filter(
             or_(
                 ChatMessage.created_at_utc > cursor.occurred_at,
                 and_(ChatMessage.created_at_utc == cursor.occurred_at, ChatMessage.id > cursor.row_id),
             )
         )
-    query = query.order_by(ChatMessage.created_at_utc.asc(), ChatMessage.id.asc())
+    if latest:
+        query = query.order_by(ChatMessage.created_at_utc.desc(), ChatMessage.id.desc())
+    else:
+        query = query.order_by(ChatMessage.created_at_utc.asc(), ChatMessage.id.asc())
     if not cursor:
         query = query.offset((page - 1) * limit)
     rows = query.limit(limit + 1).all()
-    return rows[:limit], total, len(rows) > limit
+    items = rows[:limit]
+    if latest:
+        items.reverse()
+    return items, total, len(rows) > limit
 
 
 def find_conversation(session: Session, *, user_id: str, conversation_id: str) -> ChatConversation | None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from fastapi import APIRouter, Depends, HTTPException
+from loguru import logger
 
 from thoughtpins.api_contracts.voice import (
     VoiceArchiveConsentRequest,
@@ -107,7 +108,11 @@ def create_voice_router(*, current_user_dependency: Callable[..., str]) -> APIRo
             try:
                 deleted = delete_voice_archive(session, user_id)
             except VoiceArchiveError as exc:
-                raise HTTPException(status_code=500, detail=str(exc)) from exc
+                # The reason can name storage internals, so people get a plain message.
+                logger.exception("Voice archive deletion failed")
+                raise HTTPException(
+                    status_code=500, detail="Retained voice notes could not be deleted. Try again."
+                ) from exc
             record_audit_event(
                 session,
                 user_id=user_id,

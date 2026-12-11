@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: thoughtpins
       POSTGRES_PASSWORD: thoughtpins
     ports:
-      - "${THOUGHTPINS_COMPOSE_POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${THOUGHTPINS_COMPOSE_POSTGRES_PORT:-5432}:5432"
     volumes:
       - thoughtpins-postgres:/var/lib/postgresql/data
       - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
@@ -19,7 +19,7 @@ services:
   redis:
     image: redis:7-alpine@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99
     ports:
-      - "${THOUGHTPINS_COMPOSE_REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${THOUGHTPINS_COMPOSE_REDIS_PORT:-6379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s

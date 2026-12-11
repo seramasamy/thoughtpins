@@ -22,6 +22,7 @@ from thoughtpins.media import (
     save_media_attachment,
     transcribe_audio,
 )
+from thoughtpins.media.attachments import AttachmentStorageFull
 from thoughtpins.media.pdf import unreadable_pdf_message
 from thoughtpins.users import lock_active_user_for_write
 from thoughtpins.voice_archive import VoiceRetentionOutcome, retain_voice_note_if_consented
@@ -104,15 +105,7 @@ def ingest_upload(
     # Voice is ephemeral unless the user has separately enabled the encrypted
     # personal archive. Other user-supplied files retain their existing vault flow.
     attachment = (
-        None
-        if media_kind == "audio"
-        else save_media_attachment(
-            content,
-            category=media_kind,
-            filename=clean_filename,
-            user_id=user_id,
-            session=session,
-        )
+        None if media_kind == "audio" else _keep_original(session, user_id, content, media_kind, clean_filename)
     )
     text = _combine_caption_and_text(caption, extraction.text)
     resolved_destination = resolve_destination(destination, media_kind)
@@ -356,6 +349,18 @@ def _stage_pdf_ocr(
     )
 
 
+def _keep_original(session: Session, user_id: str, content: bytes, media_kind: str, filename: str) -> Path | None:
+    """Store the original, or None once the account's allowance is used up.
+
+    The text is still saved; only the original file is not kept.
+    """
+    try:
+        return save_media_attachment(content, category=media_kind, filename=filename, user_id=user_id, session=session)
+    except AttachmentStorageFull:
+        logger.info("Upload original not kept: the account's attachment storage is full")
+        return None
+
+
 def _combine_caption_and_text(caption: str, text: str) -> str:
     caption = (caption or "").strip()
     text = (text or "").strip()
@@ -394,6 +399,8 @@ def _human_extraction_error(extraction: MediaExtraction, media_kind: str) -> str
         return "This file has no readable text; text inside images is not read. Paste the text you want remembered."
     if extraction.error == "office_too_large":
         return "This file is too large to read safely. Save the part you need as its own file, or paste the text."
+    if extraction.error == "ocr_busy":
+        return "OCR is busy with other uploads. Try this image again in a minute, or type the text."
     if media_kind == "audio":
         return "I could not transcribe this audio yet. Type or paste the transcript to save it."
     if media_kind == "image":

@@ -1,6 +1,6 @@
 # Technical Debt Register
 
-Last reviewed: 2026-09-29
+Last reviewed: 2026-12-10
 
 This register is intentionally candid. A production codebase with no technical
 debt is not a credible claim. Thought Pins uses tests and architecture fitness
@@ -794,6 +794,53 @@ The following debt remains explicit:
   cannot establish adoption, usability or an overall product grade. Production
   capacity still requires the deployed PostgreSQL/Redis topology and background
   writers; the local pool test and loopback load rehearsal do not establish it.
+
+## December 2026 final review (v1.1.0)
+
+Before the final release the code was reviewed end to end for data loss,
+privacy, security, abuse by one account, and long-term operation. What was
+fixed is in [`CHANGELOG.md`](../../CHANGELOG.md), each with a regression test.
+These were found and deliberately left, because each fix is larger or riskier
+than a final release should carry:
+
+- **Time zones.** Dates come from the server-wide `LOCAL_TIMEZONE`
+  (`America/New_York` by default). The account time-zone setting is stored but
+  not used, so a note written early in the morning in Tokyo is dated the day
+  before. A fix touches every date the app derives, including dates already
+  stored.
+- **Keyword search across alphabets.** Accents fold (José matches Jose), but
+  Chinese, Japanese, Korean and other non-Latin text produce no keyword terms,
+  so such journals rely on meaning-based search alone.
+- **Content-Security-Policy.** The web app keeps its session tokens in
+  `localStorage` and sends no CSP. No injection path was found (all user and
+  model text renders as text), but a policy would limit the damage of a future
+  one. It needs every browser suite run with the policy enforced.
+- **`PRIVATE_ALLOW_LLM` on.** With private recall allowed, names and facts from
+  private entries reach answer context, earlier replies that used private
+  memories are replayed, the browse and report screens ignore the flag, and
+  derived text is not encrypted. Production keeps the setting off, and
+  [`RUNNING.md`](../operations/RUNNING.md) says why.
+- **Row-level security is not forced on 20 of the 26 tenant tables.** It still
+  applies, because the app's database role owns no table; in production that
+  role is not a superuser and cannot bypass row security (checked December
+  2026). Forcing it everywhere needs a migration.
+- **Shared AI budget.** Spend is capped per account and in total, and
+  registration is open, so many new accounts could use up the month's shared
+  budget. AI features would then pause until the month turns; the cost stays
+  capped.
+- **Sign-in hardening.** Reuse of an old refresh token is refused but not
+  treated as theft, the Google sign-in nonce is optional, and sign-in timing and
+  registration replies reveal whether an address has an account.
+- **Edge limits.** There is no per-account limit on concurrent requests, and
+  flood protection beyond the per-account rate limits belongs at the proxy. The
+  URL fetcher checks an address before the HTTP client resolves it again; ports
+  are limited to 80 and 443. The client address is the last entry of
+  `X-Forwarded-For`, which is right for one trusted proxy (Railway's edge); a
+  read-only check of recent sessions on 10 December 2026 found ordinary client
+  addresses, none from a CDN. Putting a CDN in front of the API would need a
+  trusted-hop setting.
+- **Remaining cost.** Events in the context's navigation map still cost about
+  two queries each, and the report path builds its context twice.
 
 ## Review Cadence
 

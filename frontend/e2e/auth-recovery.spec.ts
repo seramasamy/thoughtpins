@@ -158,6 +158,36 @@ test("AI consent reports a save failure and recovers without losing the confirma
   await expect(page.getByRole("heading", { name: "Chat", level: 1, exact: true })).toBeVisible();
 });
 
+// The preferences request is how the app learns whether consent was given. When
+// it fails, nothing is known, and someone who already agreed must not be asked again.
+for (const failure of ["offline", 429, 503] as const) {
+  test(`a ${failure} consent check offers a retry rather than the consent screen`, async ({ page }) => {
+    await boot(page);
+    await page.addInitScript(() => localStorage.setItem("thoughtpins.session.v1", JSON.stringify({
+      accessToken: "fixture-access", refreshToken: "fixture-refresh",
+    })));
+    let failing = true;
+    await page.route("**/v1/preferences", route => {
+      if (!failing) return route.fallback();
+      return failure === "offline"
+        ? route.abort("internetdisconnected")
+        : route.fulfill({ status: failure, json: { error: { message: "Please try again shortly." } } });
+    });
+    await page.goto("/app/");
+    await expect(page.getByRole("heading", { level: 1, name: "Could not reach Thought Pins", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Before you continue", exact: true })).toHaveCount(0);
+    // The reason reads as a sentence, with its support reference beneath it.
+    const notice = page.getByRole("alert");
+    const message = await notice.locator("span").first().boundingBox();
+    const reference = await notice.locator(".notice-reference").boundingBox();
+    expect(message!.width).toBeGreaterThan((await notice.boundingBox())!.width / 2);
+    expect(reference!.y).toBeGreaterThan(message!.y);
+    failing = false;
+    await page.getByRole("button", { name: "Try again", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Chat", exact: true })).toBeVisible();
+  });
+}
+
 for (const appearance of ["light", "dark"] as const) {
   for (const width of [320, 390, 834, 1440]) {
     test(`sign-in and signup stay readable at ${width}px in ${appearance}`, async ({ page }, testInfo) => {
@@ -184,3 +214,19 @@ for (const appearance of ["light", "dark"] as const) {
     });
   }
 }
+
+test("a sign-in that removed an unproven password says so once inside the app", async ({ page }) => {
+  await boot(page);
+  await page.route("**/v1/auth/magic-link/request", route => route.fulfill({ json: { status: "sent" } }));
+  await page.route("**/v1/auth/magic-code/consume", route => route.fulfill({
+    json: { access_token: "test-access", refresh_token: "test-refresh", token_type: "bearer", expires_in: 3600, password_removed: true },
+  }));
+  await page.goto("/app/");
+  await page.getByLabel("Email or phone", { exact: true }).fill("fictional@example.com");
+  await page.getByRole("button", { name: "Email me a sign-in link" }).click();
+  await page.getByLabel("Sign-in code", { exact: true }).fill("123456");
+  await page.getByRole("button", { name: "Sign in with code", exact: true }).click();
+
+  await expect(page.getByRole("heading", { name: "Chat", level: 1, exact: true })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "the account's password was removed" })).toBeVisible();
+});

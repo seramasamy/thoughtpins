@@ -91,10 +91,15 @@ def _is_public_https_url(value: str) -> bool:
     )
 
 
+def _is_template_placeholder(value: str) -> bool:
+    """A value copied unchanged from an example file is public, so it is no secret."""
+    return value.strip().lower().startswith(("replace-with", "change-me", "changeme"))
+
+
 class Config:
     APP_NAME: str = _env("APP_NAME", "Thought Pins")
     ENVIRONMENT: str = _env("ENVIRONMENT", "development").lower()
-    API_VERSION: str = _env("API_VERSION", "1.0.3")
+    API_VERSION: str = _env("API_VERSION", "1.1.0")
     PRIVACY_POLICY_URL: str = _env("PRIVACY_POLICY_URL")
     TERMS_URL: str = _env("TERMS_URL")
     SUPPORT_URL: str = _env("SUPPORT_URL")
@@ -335,6 +340,8 @@ class Config:
     VAULT_IMPORT_PATH: Path = Path(_env("VAULT_IMPORT_PATH", "./data/vault_imports"))
     VAULT_IMPORT_SESSION_HOURS: int = _env_int("VAULT_IMPORT_SESSION_HOURS", 24)
     VAULT_UPLOAD_CHUNK_BYTES: int = _env_int("VAULT_UPLOAD_CHUNK_BYTES", 524_288)
+    # Uploaded originals one account may keep in the shared database.
+    ATTACHMENT_STORAGE_LIMIT_BYTES: int = _env_int("ATTACHMENT_STORAGE_LIMIT_BYTES", 100 * 1024 * 1024)
     CONVERSATION_CACHE_PATH: Path = Path(_env("CONVERSATION_CACHE_PATH", "./data/conversation_cache.json"))
     # Retaining a recording is a promise. The archive writes to a filesystem
     # path, and on a container host that path is discarded on every redeploy —
@@ -527,10 +534,14 @@ class Config:
             problems.append("API_KEY or THOUGHTPINS_API_KEY must be set.")
         elif len(cls.API_KEY) < 32:
             problems.append("API_KEY or THOUGHTPINS_API_KEY must be at least 32 characters.")
+        elif _is_template_placeholder(cls.API_KEY):
+            problems.append("API_KEY is still the placeholder from the example file.")
         if not cls.JWT_SECRET:
             problems.append("JWT_SECRET must be set.")
         elif len(cls.JWT_SECRET) < 32:
             problems.append("JWT_SECRET must be at least 32 characters.")
+        elif _is_template_placeholder(cls.JWT_SECRET):
+            problems.append("JWT_SECRET is still the placeholder from the example file.")
         if not cls.LLM_API_KEY:
             problems.append("LLM_API_KEY must be set.")
         if cls.EMBEDDING_PROVIDER not in {"llm", "local", "openai"}:

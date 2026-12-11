@@ -647,8 +647,13 @@ test.describe("Thought Pins web review smoke", () => {
 
     await openUtility(page, "Settings & account");
     await expect(page.getByRole("heading", { level: 1, name: "Account", exact: true })).toBeVisible();
+    // The export is saved as a file; a large account printed on the page froze the tab.
+    const download = page.waitForEvent("download");
     await page.getByRole("button", { name: "Account JSON", exact: true }).click();
-    await expect(page.getByText('"raw_entries"')).toBeVisible();
+    const exported = await download;
+    expect(exported.suggestedFilename()).toMatch(/^thought-pins-account-.+\.json$/);
+    expect(fs.readFileSync(await exported.path(), "utf8")).toContain('"raw_entries"');
+    await expect(page.locator("pre")).toHaveCount(0);
     expect(api?.getExportCount()).toBe(1);
 
     await page.getByLabel("Import Obsidian vault ZIP").setInputFiles({

@@ -170,26 +170,40 @@ def _store_correction_raw_entry(
 
 
 def _find_memories_to_supersede(session: Session, parsed: ParsedCorrection, *, user_id: str) -> list[Memory]:
+    """Pick the memory a correction is about, or none.
+
+    A superseded memory drops out of recall, so a guess costs the user a real
+    memory. A memory qualifies only when it holds the wrong value as a whole
+    word and shares two context words with the correction (or its only one).
+    The best one is hidden; a tie hides all of them only when each holds every
+    context word. Without that, the correction is stored and hides nothing.
+    """
     wrong = parsed.wrong.strip()
-    if len(wrong) < 2:
+    context_tokens = _tokens(parsed.context)
+    if len(wrong) < 2 or not context_tokens:
         return []
     candidates = (
         session.query(Memory)
         .filter(
             Memory.user_id == user_id,
             Memory.valid_to.is_(None),
-            Memory.text.ilike(f"%{wrong}%"),
+            Memory.text.ilike(f"%{_escape_like(wrong)}%", escape="\\"),
         )
         .order_by(Memory.local_date.desc(), Memory.created_at_utc.desc())
-        .limit(50)
+        .limit(200)  # Read past substring-only hits, which the whole-word check drops.
         .all()
     )
-    context_tokens = _tokens(parsed.context)
-    if not context_tokens:
-        return candidates[:10]
-    scored = [(len(context_tokens & _tokens(memory.text)), memory) for memory in candidates]
-    matched = [memory for score, memory in sorted(scored, key=lambda item: item[0], reverse=True) if score > 0]
-    return matched[:10] or candidates[:5]
+    whole_word = re.compile(rf"(?<!\w){re.escape(wrong)}(?!\w)", re.IGNORECASE)
+    scored = [
+        (len(context_tokens & _tokens(memory.text)), memory) for memory in candidates if whole_word.search(memory.text)
+    ]
+    best = max((score for score, _memory in scored), default=0)
+    if best < min(2, len(context_tokens)):
+        return []
+    matched = [memory for score, memory in scored if score == best]
+    if len(matched) > 1 and best < len(context_tokens):
+        return []
+    return matched
 
 
 def _apply_entity_replacement(session: Session, parsed: ParsedCorrection, *, user_id: str) -> list[Entity]:
@@ -277,11 +291,23 @@ def _clean_piece(value: str) -> str:
     return value.strip().strip("'\"` .,;:")
 
 
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+# Words that say nothing about which memory is meant: "it was Tuesday" must not
+# match every memory that happens to contain "it".
+_CONTEXT_STOPWORDS = frozenset(
+    "the and not but actually correction is was are were it its my he she they we that this "
+    "on in at of to for with had has have".split()
+)
+
+
 def _tokens(text: str) -> set[str]:
     return {
         token
         for token in re.findall(r"[a-z0-9][a-z0-9_-]{1,}", (text or "").lower())
-        if token not in {"the", "and", "not", "but", "actually", "correction", "is", "was", "are", "were"}
+        if token not in _CONTEXT_STOPWORDS
     }
 
 

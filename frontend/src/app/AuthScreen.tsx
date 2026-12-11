@@ -2,8 +2,8 @@ import { ArrowLeft, Loader2, Mail, Moon, ShieldCheck, Sun } from "lucide-react";
 import type { FormEvent } from "react";
 import { useEffect, useState } from "react";
 import { api, type ApiSession } from "../api";
-import type { Notice } from "./types";
-import type { ClientConfigResponse } from "../types";
+import { passwordRemovedNotice, type Notice } from "./types";
+import type { ClientConfigResponse, TokenResponse } from "../types";
 import { BrandMark, IconButton, NoticeBanner, PrimaryButton } from "../components/ui";
 import { prepareAppleSignIn, setOAuthClientIds, signInWithProvider, takeGoogleReturn, type OAuthProvider } from "./oauth";
 import { toggleTheme, useResolvedTheme } from "../core/theme";
@@ -95,7 +95,8 @@ export function AuthScreen({
     window.history.replaceState({}, "", url);
   }
 
-  const complete = (tokens: { access_token: string; refresh_token: string }) => {
+  const complete = (tokens: TokenResponse) => {
+    if (tokens.password_removed) setNotice(passwordRemovedNotice());
     setSession({ accessToken: tokens.access_token, refreshToken: tokens.refresh_token });
   };
 

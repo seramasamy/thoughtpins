@@ -425,8 +425,8 @@ refresh tokens.
 - `GET /v1/library`
 - `GET /v1/library/{source_ref}`
 - `GET /v1/status`
-- `GET /v1/health/deep`
-- `GET /v1/metrics`
+- `GET /v1/health/deep` (a member token sees each check's state only; the operator, an admin account or `X-API-Key`, sees the details)
+- `GET /v1/metrics` (operator only)
 - `GET /v1/people/{name}`
 - `GET /v1/places/{name}`
 - `GET /v1/reports`
@@ -463,6 +463,12 @@ stay out of search and answer context. The server enforces `PRIVATE_ALLOW_LLM`,
 and an account-level preference can set the default while an individual request
 may opt out. Private entry text is encrypted at rest when
 `DATA_ENCRYPTION_KEY` is configured.
+
+Keep `PRIVATE_ALLOW_LLM` off, as production does. With it off, private entries are
+never sent to a model for extraction, so nothing derived from them exists to
+appear in search or answer context. With it on, private entries are extracted
+like any other, and some derived details, such as entity attributes, are not yet
+filtered by the private-recall control.
 
 The initial public release is free. No subscription, in-app purchase, external
 checkout, advertising, or paid SDK is shipped; `scripts/check_free_launch.py`

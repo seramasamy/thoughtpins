@@ -1,5 +1,5 @@
 import { ArrowUpRight, Landmark, MapPin, RefreshCw, Search, UserRound } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api";
 import type { ScreenProps } from "../../app/types";
 import type { MemoryCardDetailResponse, MemoryCardResponse, MemoryCardsResponse } from "../../types";
@@ -20,15 +20,23 @@ export function MemoryView({
   const [cards, setCards] = useState<MemoryCardsResponse | null>(null);
   const [selected, setSelected] = useState<MemoryCardDetailResponse | null>(null);
   const swap = useContentSwap(cards !== null);
+  const generation = useRef(0);
 
+  // Only the newest search may fill the grid: a slower answer to an earlier
+  // keystroke otherwise replaced the results for what is typed now.
   const load = useCallback(async () => {
+    const current = ++generation.current;
     const result = await run(() => api.memoryCards(token, section, query, 36));
-    if (result) setCards(result);
+    if (result && current === generation.current) setCards(result);
   }, [query, run, section, token]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    const timer = window.setTimeout(() => void load(), query ? 200 : 0);
+    return () => {
+      window.clearTimeout(timer);
+      generation.current += 1;
+    };
+  }, [load, query]);
 
   useEffect(() => {
     setSelected(null);

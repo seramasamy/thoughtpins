@@ -443,7 +443,6 @@ Authenticated:
 - `GET /v1/places/{name}`
 - `GET /v1/reports`
 - `GET /v1/graph`
-- `GET /v1/graph/html`
 - `POST /v1/export/obsidian`
 - `POST /v1/export/vault?zip=true`
 - `GET /v1/export/vault/download`

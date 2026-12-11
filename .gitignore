@@ -1,6 +1,10 @@
 __pycache__/
 *.py[cod]
 .env
+# Filled-in copies such as .env.production or frontend/.env.local hold secrets;
+# only the committed templates are tracked.
+.env.*
+!.env*.example
 .tmp/
 .gradle-local/
 .android-local/

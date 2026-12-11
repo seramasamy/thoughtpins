@@ -614,13 +614,17 @@ def _extract_document_graph(
             f"Source URL: {document.source_url or document.original_url or ''}\n\n"
             f"{graph_text}"
         )
-        extraction = extract_from_entry(extraction_input, local_datetime)
+        extraction = extract_from_entry(extraction_input, local_datetime, document=True)
+        # A price or a "remind me" in someone else's article is not the user's
+        # expense or to-do.
+        extraction.action_items, extraction.expenses = [], []
         _normalize_sensitivity(extraction)
         extraction = correct_entity_types(extraction, extraction_input)
         stats = _store_extraction(
             session, raw, extraction, document.local_date or local_today(), raw_text=extraction_input
         )
         _auto_link_entities_to_memories(session, raw.id)
+        _label_document_memories(session, document, raw)
         # Journal ingestion scores every entity it touches, but this path did
         # not, so anyone a saved source introduced stayed at zero importance no
         # matter how often they appeared. Importing a vault made that obvious:
@@ -634,6 +638,16 @@ def _extract_document_graph(
         logger.warning("Document graph extraction failed ({})", type(exc).__name__)
         raw.processing_error = "Source enrichment is temporarily unavailable"
         return {"skipped": True, "error": "Source enrichment is temporarily unavailable"}
+
+
+def _label_document_memories(session: Session, document: DocumentSource, raw: RawEntry) -> None:
+    """Mark what extraction drew from a source as the source's, so recall does not call it journal."""
+    session.flush()  # Sessions do not autoflush, and the new memories are still pending.
+    for memory in session.query(Memory).filter(Memory.user_id == raw.user_id, Memory.raw_entry_id == raw.id).all():
+        structured = dict(memory.structured_json or {})
+        if not structured.get("source_kind"):
+            label = {"source_kind": "document", "document_id": document.id, "title": document.title}
+            memory.structured_json = structured | label
 
 
 def _refresh_document_entity_salience(session: Session, raw: RawEntry) -> None:

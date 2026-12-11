@@ -5,12 +5,177 @@ Keep a Changelog, and the project uses semantic versioning for public releases.
 
 ## [Unreleased]
 
-Documentation only; no code changes.
+Nothing yet.
 
-- The README demo is re-recorded to show recall rather than a follow-up. A
-  fictional Obsidian journal of eight notes dated 3 November to 6 December is
-  imported through the preview, and an empty chat answers three questions that
-  each combine several of those entries, including a date one entry changed.
+## [1.1.0] - 2026-12-11
+
+The final release: fixes from an end-to-end review of the code, and
+documentation changes, mostly to the README. No new product features; the API
+gains an optional paging parameter, a sign-in response field and a readiness
+endpoint, all backwards compatible, which is why this is a minor version. Code fixes come with
+regression tests; [the review log](docs/release/V1_1_0_REVIEW_LOG.md) records each fix,
+where it lives and the test that covers it.
+
+### Fixed: saved data
+
+- **A journal note could be discarded while the app said "saved".** Saves from
+  the journal, the quick composer, offline sync and Chat were classified again
+  on the worker, and keyword rules dropped ordinary notes that read like a
+  question, a report request or a correction ("Monthly budget meeting went
+  well"). Journal saves are now always stored, and the report rule matches whole
+  words. A read-only check of production on 10 December 2026 found no note lost
+  this way.
+- **A correction hid unrelated memories.** "Actually it was Tuesday, not Monday"
+  could hide the five newest memories that mention Monday. A correction now
+  hides only a memory that holds the wrong value as a whole word and matches its
+  context, and otherwise hides nothing. Deleting or undoing a correction brings
+  back what it hid.
+- **Two people with the same first name were merged** ("Sam Patel" into "Sam
+  Lee"), common first names were stored as places or organisations ("Barbara",
+  "Vincent"), and words inside other words linked memories to people ("will",
+  "supermarket").
+- **A saved article became the user's own expenses and to-dos.** Its memories
+  are now marked as the document's, and first-person text is read as the
+  author's.
+- **Deleting an entry left data behind:** the facts it added to people and
+  places, and its uploaded original.
+- **Reaching the monthly AI budget failed entries for good.** They now wait and
+  resume when the budget resets. An entry left "Processing" by a stopped worker
+  is resumed instead of reported as a duplicate.
+- **In production, notes saved from Chat were not linked to their
+  conversation**, so editing a turn or "undo" could not find them, and undo
+  failed on a foreign key.
+- Model output with empty fields no longer fails an entry after it was paid for,
+  and "$1,200" is no longer read as $1.
+
+### Fixed: search
+
+- **Ranking a chat question took seconds to tens of seconds of CPU** for an
+  account with a few hundred memories. The reranker now updates each
+  candidate's similarity incrementally: the same results, about 40 times faster
+  (500 candidates: 19 s to 0.4 s). Chat also builds its context once instead of
+  twice, with grouped counts instead of seven queries per person or place.
+- Accented names match their plain spelling (José and Jose); other alphabets
+  are unchanged.
+- Fewer false matches: "Tom" no longer matches "Tomorrow", a person lookup for
+  "Al" no longer returns Natalie, `_` and `%` are matched literally, and an
+  entity's type no longer counts as its name.
+- When the vector store cannot be reached at start-up, search uses its other
+  channels at once for the next minute instead of each request waiting on it,
+  and a failed embedding call is retried later instead of storing a placeholder
+  vector.
+- When the AI model provider is down, a question is answered from saved
+  memories instead of failing.
+
+### Fixed: privacy and security
+
+- **An account could be taken over by registering its address first.**
+  Registration does not prove the inbox. The first sign-in that does (Google, or
+  an emailed link or code) now removes a password nobody proved and ends its
+  sessions. Someone who registered with a password and then signs in that way
+  for the first time is signed out elsewhere; the app tells them, and they can
+  set a new password from Sign-in methods with an emailed code.
+- **Web chat history could cross accounts.** Every web conversation shared one
+  in-memory cache key; a reply now uses only its own conversation's history.
+- **Request metrics showed every account's request paths to any signed-in
+  user.** They are now for the operator and keyed by route, not by raw path, and
+  system status shows people only states.
+- **Private entries:** search left out private entries' memories but not their
+  relationship facts; it now leaves out both. An entry resumed after a crash
+  now meets the private check, and the Telegram commands that could show or re-save a private entry no
+  longer do.
+- People no longer see raw error text from failed jobs, imports or deletions.
+- Smaller items: sign-in codes and links are checked atomically against reuse,
+  session IP addresses come from the proxy, a malformed credential header gets
+  401 instead of 500, a NUL byte in a request is a 400 instead of a 500 with an
+  error report, 422 errors no longer echo the submitted input, API
+  responses are not cached by the browser, an unused graph page that did not
+  escape names is removed, crash reports redact names in URLs, and production
+  refuses the example files' placeholder secrets.
+- Files and links: a Substack feed is fetched through the same checked,
+  size-capped reader as other pages; links to an original keep only web
+  addresses; a downloaded vault export is not kept on the server; asset paths
+  cannot leave the site's assets folder; the status count covers only the
+  caller's own export files; and the Telegram export file is deleted once
+  sent.
+
+### Fixed: one account could slow the service for everyone
+
+- Patterns whose time grew with the square of a note's length could hold an
+  import or export for hours. They are now linear.
+- Fetching a saved URL has a 30-second total deadline, and URL saves share the
+  upload rate limit.
+- The request size limit counts the bytes that arrive, so a body sent without a
+  length can no longer exceed it.
+- Vault imports: the direct route holds at most 64 MB of notes, an account has
+  one import being processed at a time (a new upload replaces an unfinished
+  one), large uploads wait out the rate limit instead of failing, failed imports
+  delete their staged data, and an import that keeps failing stops being
+  retried.
+- Photo text recognition reads a downscaled copy and shares the PDF reader's
+  limit, uploaded originals are capped at 100 MB per account, and transcription
+  is billed by the length the provider reports.
+- Rate limits count per route, so a different id in a path no longer starts a
+  fresh allowance. The readiness check, which reaches every dependency, has a
+  public allowance too; an IPv6 client is counted by its network, not by each
+  of its addresses; reading the journal list is no longer counted as an upload;
+  and a shared deployment no longer writes a file per report request.
+- An hourly cleanup removes expired sign-in links, replay records, old sessions
+  and abandoned uploads, and clears a job's copy of an entry's text a week after
+  the entry was saved (the entry keeps the text; the account export's job rows
+  no longer repeat it).
+
+### Fixed: web app
+
+- After a reload, Chat showed the oldest 100 messages instead of the newest.
+- A retried save looked like a new note to the server; it now keeps its first
+  message id, so it is not stored twice.
+- Deleting an entry asks first.
+- A brief network error no longer shows the AI consent screen to someone who
+  already agreed.
+- Long imports and offline sync continue after the session renews, and a second
+  tab no longer signs the first one out.
+- Smaller fixes to Chat labels, upload bubbles, the message editor, account
+  export, search and links. After a delete confirmation, keyboard focus returns
+  to the list instead of the top of the page. The Android client signs out when
+  its session is refused, as the other clients do.
+
+### Fixed: long-term operation
+
+- **CI would have failed on its own from 18 March 2027**, when the store-policy
+  review dates turned 120 days old, and every deploy needs a green CI run. The
+  age is now a warning, and fails only a store-release run.
+- Railway's deploy health check covers only what the API needs (the database
+  and Redis), so a stopped worker or a suspended vector store no longer blocks
+  shipping a fix. The API waits for a slow database at start-up, and the worker
+  starts while Redis is still coming back, instead of using up the ten restarts
+  the Railway configuration allows.
+- CI's Linux jobs run on a pinned runner image. The bundled encoder and fonts now
+  carry their licence notices. The operations guides describe the migration path, backups,
+  monitoring and yearly upkeep as they are.
+
+### Changed
+
+- **A new README demo, 48 seconds on the live service** with a fictional demo
+  account that was deleted afterwards. The video shows:
+  - a note written in the journal and a note told to Chat, both saved;
+  - a question asked from the journal page, answered from several notes. The
+    answer uses a deadline that a later note moved, and a date it worked out
+    from the party day;
+  - a question in Chat that brings in details from other notes;
+  - the people cards built from the notes.
+
+  Five notes were saved beforehand through the same journal and Chat screens.
+  Step captions, added for the demo, explain each step. The waits while notes
+  are processed and answers are written are cut. It replaces the demo added
+  after v1.0.3, which imported a journal.
+- **Results at a glance.** The README now opens its evidence with the published
+  retrieval results as a chart. It names the system that produced them, says
+  what supports them, and says what they do not show.
+- **A new retrieval diagram** covering both saving a note and answering a
+  question, with dark and light versions that follow the viewer's theme. It
+  shows the reciprocal rank fusion formula as the code computes it.
+- The README describes the evidence budget in characters, not tokens.
 
 ## [1.0.3] - 2026-12-08
 

@@ -87,6 +87,9 @@ async def cmd_private(update, context) -> None:
         )
         if result.get("type") == "private_stored":
             await update.message.reply_text("Private entry stored (encrypted, not processed by LLM).")
+        elif result.get("type") == "duplicate":
+            # The earlier copy keeps its own privacy setting; nothing new was stored.
+            await update.message.reply_text("Already saved in the last 24 hours, so nothing new was stored.")
         else:
             await update.message.reply_text("Private entry stored.")
     finally:
@@ -126,7 +129,8 @@ async def _answer_question_command(update, context, *, force_full_context: bool 
             answer = "[Confidential mode - including private entries]\n\n" + answer
         if force_full_context:
             answer = "[Full context audit]\n\n" + answer
-        await update.message.reply_text(answer)
+        # A model answer can carry a link; Telegram would fetch its preview unclicked.
+        await update.message.reply_text(answer, disable_web_page_preview=True)
     except Exception as e:
         logger.error("ask failed ({})", type(e).__name__)
         await update.message.reply_text("I had trouble answering that. Try again or check if the database has entries.")
@@ -277,6 +281,8 @@ async def cmd_mark_chat(update, context) -> None:
                 RawEntry.telegram_chat_id == chat_id,
                 RawEntry.source != CHAT_SOURCE,
                 RawEntry.processed_status != CHAT_STATUS,
+                # A private entry demoted to chat could be saved back as public.
+                RawEntry.is_private == False,
             )
             .order_by(RawEntry.created_at_utc.desc(), RawEntry.id.desc())
             .first()
@@ -311,6 +317,8 @@ async def cmd_save_last_chat(update, context) -> None:
                 RawEntry.telegram_chat_id == chat_id,
                 RawEntry.source == CHAT_SOURCE,
                 RawEntry.processed_status == CHAT_STATUS,
+                # Saving it would send private text to the model and the style profile.
+                RawEntry.is_private == False,
             )
             .order_by(RawEntry.created_at_utc.desc(), RawEntry.id.desc())
             .first()
@@ -353,7 +361,8 @@ async def cmd_graph(update, context) -> None:
         else:
             await update.message.reply_text("Graph generation failed. Check logs.")
     except Exception as e:
-        await update.message.reply_text(f"Graph generation failed: {e}")
+        logger.error("Graph generation failed ({})", type(e).__name__)
+        await update.message.reply_text("Graph generation failed. Check logs.")
 
 
 async def cmd_correct(update, context) -> None:
@@ -426,12 +435,16 @@ async def cmd_export(update, context) -> None:
         out_dir.mkdir(parents=True, exist_ok=True)
         out_path = out_dir / f"thoughtpins_account_export_{_chat_id(update)}.json"
         out_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        with open(out_path, "rb") as f:
-            await update.message.reply_document(
-                document=f,
-                filename="thoughtpins_account_export.json",
-                caption="Account data export. Store this somewhere safe.",
-            )
+        try:
+            with open(out_path, "rb") as f:
+                await update.message.reply_document(
+                    document=f,
+                    filename="thoughtpins_account_export.json",
+                    caption="Account data export. Store this somewhere safe.",
+                )
+        finally:
+            # The file holds every entry decrypted; it exists only to be sent.
+            out_path.unlink(missing_ok=True)
         return
 
     await update.message.reply_text("Exporting Obsidian vault...")

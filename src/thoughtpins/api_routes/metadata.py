@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import time
+from functools import partial
 from typing import Any, Callable
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel
@@ -99,8 +100,21 @@ def create_metadata_router(
     @router.get("/v1/health/ready", include_in_schema=False)
     @router.head("/v1/health/ready", include_in_schema=False)
     async def readiness() -> JSONResponse:
+        return await _readiness_response(api_only=False)
+
+    # Railway's deploy health check. A suspended vector store or a stopped worker
+    # used to fail every API deploy, including the one shipping the fix, and a
+    # dead worker stopped the deploy script before it reached the worker.
+    # /ready stays the full verdict the deploy script and monitors read.
+    @router.get("/ready/api", include_in_schema=False)
+    @router.head("/ready/api", include_in_schema=False)
+    async def api_readiness() -> JSONResponse:
+        return await _readiness_response(api_only=True)
+
+    async def _readiness_response(*, api_only: bool) -> JSONResponse:
+        check = partial(build_readiness_checks, api_only=True) if api_only else build_readiness_checks
         try:
-            checks = await asyncio.wait_for(run_in_threadpool(build_readiness_checks), timeout=5.0)
+            checks = await asyncio.wait_for(run_in_threadpool(check), timeout=5.0)
         except TimeoutError:
             return JSONResponse(
                 status_code=503,
@@ -210,8 +224,11 @@ def create_metadata_router(
         return str(int(value)) if isinstance(value, (int, float)) else "-1"
 
     @router.get("/v1/metrics", response_class=PlainTextResponse)
-    def metrics(user_id: str = Depends(current_user_dependency)) -> str:
+    def metrics(request: Request, user_id: str = Depends(current_user_dependency)) -> str:
         del user_id
+        # Request counts describe every account's traffic; they are for the operator.
+        if not getattr(request.state, "user_is_admin", False):
+            raise HTTPException(status_code=403, detail="Admin access required")
         counts = request_counts.copy()
         total = sum(counts.values())
         durations = sorted(request_durations)
@@ -259,8 +276,18 @@ def create_metadata_router(
         return "\n".join(lines) + "\n"
 
     @router.get("/v1/health/deep")
-    def deep_health(user_id: str = Depends(current_user_dependency)) -> dict[str, Any]:
+    def deep_health(request: Request, user_id: str = Depends(current_user_dependency)) -> dict[str, Any]:
         checks = build_deep_health_checks(user_id)
+        if not getattr(request.state, "user_is_admin", False):
+            # Error details name internal hosts, and the vector point count and
+            # queue depth describe every account. People see states, and their
+            # own processing counts without any error text.
+            checks = {
+                name: {key: value for key, value in check.items() if key != "detail"}
+                if name == "jobs"
+                else {"status": check.get("status")}
+                for name, check in checks.items()
+            }
         return {
             "status": deep_health_status(checks),
             "uptime_seconds": round(time.time() - start_time, 1),

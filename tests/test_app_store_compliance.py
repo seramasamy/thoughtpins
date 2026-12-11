@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,3 +62,20 @@ def test_app_store_compliance_rejects_founder_testing_copy(tmp_path: Path) -> No
     mod._check_public_ui_no_founder_copy([public_route], failures)
 
     assert any("local founder testing" in failure for failure in failures)
+
+
+def test_an_old_policy_review_warns_unless_a_release_run_requires_it(monkeypatch) -> None:
+    mod = _checker_module()
+
+    class LaterDate(date):
+        @classmethod
+        def today(cls) -> LaterDate:
+            return cls(2031, 1, 1)
+
+    monkeypatch.setattr(mod, "date", LaterDate)
+
+    failures, warnings = mod.run_checks()
+    assert not any("is stale" in failure for failure in failures)
+    assert any("is stale" in warning for warning in warnings)
+    failures, _ = mod.run_checks(require_fresh_review=True)
+    assert any("is stale" in failure for failure in failures)

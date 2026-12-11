@@ -9,6 +9,7 @@ from thoughtpins.chat.personality import enforce_response_style, get_response_pr
 from thoughtpins.chat.style_memory import build_user_style_prompt
 from thoughtpins.config import config
 from thoughtpins.db import ActionItem, Memory, RawEntry
+from thoughtpins.ingestion.service import is_retryable_provider_failure
 from thoughtpins.llm.client import get_llm_client
 from thoughtpins.memory.context_package import build_memory_context_package
 from thoughtpins.memory.context_safety import MEMORY_EVIDENCE_POLICY, wrap_memory_evidence
@@ -110,6 +111,13 @@ def answer_with_llm(
         # Degrade rather than error: the user still gets their own memories back,
         # just without model-generated narration. Same path as an empty reply.
         logger.info("Chat budget exceeded; serving local memory fallback")
+        response = ""
+    except Exception as exc:
+        # A provider outage degrades the same way instead of failing /ask and
+        # report replies with a server error. Anything else is still a bug.
+        if not is_retryable_provider_failure(exc):
+            raise
+        logger.warning("Model provider unavailable ({}); serving local memory fallback", type(exc).__name__)
         response = ""
     if not response.strip():
         response = build_local_memory_fallback_reply(

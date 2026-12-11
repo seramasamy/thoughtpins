@@ -62,3 +62,20 @@ def test_store_submission_packet_rejects_reference_drift() -> None:
     )
 
     assert any("data-safety inventory official reference google_data_safety_form" in failure for failure in failures)
+
+
+def test_an_old_policy_review_warns_in_everyday_ci_and_fails_a_release_run(monkeypatch, capsys) -> None:
+    """Deploys need a green CI run, so ageing review dates must not turn CI red on their own."""
+    mod = _checker_module()
+
+    class LaterDate(date):
+        @classmethod
+        def today(cls) -> LaterDate:
+            return cls(2031, 1, 1)
+
+    monkeypatch.setattr(mod, "date", LaterDate)
+
+    assert mod.main([]) == 0
+    assert "WARN: submission packet last_reviewed is stale" in capsys.readouterr().out
+    assert mod.main(["--require-fresh-policy-review"]) == 1
+    assert "FAIL: submission packet last_reviewed is stale" in capsys.readouterr().out

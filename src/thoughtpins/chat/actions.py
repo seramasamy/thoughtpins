@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -18,6 +19,7 @@ from thoughtpins.chat.store import create_pending_action
 from thoughtpins.chat.style_memory import CHAT_STATUS, record_user_style_sample
 from thoughtpins.config import config
 from thoughtpins.crypto import maybe_decrypt_text
+from thoughtpins.data_lifecycle import delete_entry_and_derived_data
 from thoughtpins.db import ChatConversation, RawEntry
 from thoughtpins.importance import (
     importance_label,
@@ -25,14 +27,13 @@ from thoughtpins.importance import (
     should_prompt_for_importance,
 )
 from thoughtpins.ingestion.pipeline import process_message
-from thoughtpins.jobs import dispatch_ingestion_job, get_or_create_ingestion_job
+from thoughtpins.jobs import IngestionDispatchUnavailable, dispatch_ingestion_job, get_or_create_ingestion_job
 from thoughtpins.library import ingest_document_text, ingest_url, list_documents
 from thoughtpins.memory.context_package import _format_context_diagnostics, describe_memory_context_package
 from thoughtpins.memory.search import search
 from thoughtpins.memory.store import MemoryStore
 from thoughtpins.memory.vector_refresh import refresh_vectors_after_removed_memories
 from thoughtpins.utils import hash_text, local_today
-from thoughtpins.voice_archive import delete_voice_assets_for_entry
 
 
 @dataclass(frozen=True)
@@ -275,10 +276,11 @@ def _mark_chat_action(execution: _NaturalActionExecution, _args: list[str]) -> C
 
 
 def _save_last_chat_action(execution: _NaturalActionExecution, args: list[str]) -> ChatEngineResult:
-    latest = _latest_chat_entry(
+    latest = _latest_public_entry(
         execution.session,
         user_id=execution.user_id,
         conversation_key=execution.conversation_key,
+        chat=True,
     )
     if not latest:
         return ChatEngineResult(
@@ -331,11 +333,16 @@ def _save_journal_turn(
             metadata={
                 "conversation_key": conversation_key,
                 "message_id": message_id,
+                # Chat already routed this turn as a note; the worker must not
+                # classify it again and drop it as a question.
+                "force_journal": True,
                 **({"dedup_key": dedup_key} if dedup_key else {}),
             },
             dedup_key=dedup_key,
         )
-        dispatch_ingestion_job(session, job, user_id=user_id)
+        # The job row is saved and the relay delivers it once the queue is back.
+        with suppress(IngestionDispatchUnavailable):
+            dispatch_ingestion_job(session, job, user_id=user_id)
         session.refresh(job)
         return ChatEngineResult(
             status="queued",
@@ -353,6 +360,7 @@ def _save_journal_turn(
         telegram_message_id=message_id,
         telegram_chat_id=conversation_key,
         author_user_id=author_user_id,
+        force_journal=True,
     )
     stats = result.get("stats", {})
     if result["type"] == "duplicate":
@@ -431,13 +439,12 @@ def _undo_latest(
     entry = _latest_entry(session, user_id=user_id, conversation_key=conversation_key)
     if not entry:
         return "Nothing to undo for this conversation.", {}
-    memory_ids = [memory.id for memory in entry.memories]
-    preview = maybe_decrypt_text(entry.raw_text)[:180]
+    # The reply is kept in chat history, which a private entry's text must not reach.
+    preview = "(private entry)" if entry.is_private else maybe_decrypt_text(entry.raw_text)[:180]
     entry_id = entry.id
-    delete_voice_assets_for_entry(session, user_id=user_id, raw_entry_id=entry.id)
-    session.delete(entry)
+    memory_ids, restored = delete_entry_and_derived_data(session, entry, user_id=user_id)
     session.commit()
-    hooks.refresh_vectors(memory_ids, [], entry_id)
+    hooks.refresh_vectors(memory_ids, restored, entry_id)
     return f"Undid latest saved item {entry_id[:10]}.\nPreview: {preview}", {"entry_id": entry_id}
 
 
@@ -449,16 +456,7 @@ def _mark_latest_as_chat(
     hooks: ActionHooks | None = None,
 ) -> tuple[str, dict]:
     hooks = hooks or _default_hooks()
-    entry = (
-        session.query(RawEntry)
-        .filter(
-            RawEntry.user_id == user_id,
-            RawEntry.telegram_chat_id == conversation_key,
-            RawEntry.processed_status != CHAT_STATUS,
-        )
-        .order_by(RawEntry.created_at_utc.desc(), RawEntry.id.desc())
-        .first()
-    )
+    entry = _latest_public_entry(session, user_id=user_id, conversation_key=conversation_key, chat=False)
     if not entry:
         return "I could not find a recent journal save to mark as chat.", {}
     entry_id = entry.id
@@ -480,13 +478,17 @@ def _latest_entry(session: Session, *, user_id: str, conversation_key: str) -> R
     return query.order_by(RawEntry.created_at_utc.desc(), RawEntry.id.desc()).first()
 
 
-def _latest_chat_entry(session: Session, *, user_id: str, conversation_key: str) -> RawEntry | None:
+def _latest_public_entry(session: Session, *, user_id: str, conversation_key: str, chat: bool) -> RawEntry | None:
+    # Never a private entry: demoting one, or saving it again as a journal turn,
+    # would turn its text into an ordinary entry the model reads.
+    is_chat = RawEntry.processed_status == CHAT_STATUS
     return (
         session.query(RawEntry)
         .filter(
             RawEntry.user_id == user_id,
             RawEntry.telegram_chat_id == conversation_key,
-            RawEntry.processed_status == CHAT_STATUS,
+            RawEntry.is_private == False,
+            is_chat if chat else ~is_chat,
         )
         .order_by(RawEntry.created_at_utc.desc(), RawEntry.id.desc())
         .first()

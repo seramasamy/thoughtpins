@@ -43,7 +43,7 @@ export function MessageEditor({ messageId, draft, onDraftChange, onSubmit, onCan
         onSubmit(draft.trim());
       }}
     >
-      <label className="sr-only" htmlFor={`edit-${messageId}`}>
+      <label className="visually-hidden" htmlFor={`edit-${messageId}`}>
         Edit your message and send it again
       </label>
       <textarea
@@ -64,10 +64,10 @@ export function MessageEditor({ messageId, draft, onDraftChange, onSubmit, onCan
         }}
       />
       <div className="message-edit-actions">
-        <button type="button" className="button-quiet" onClick={onCancel}>
+        <button type="button" className="quiet-button" onClick={onCancel}>
           Cancel
         </button>
-        <button type="submit" className="button-small" disabled={!draft.trim()}>
+        <button type="submit" className="primary-button" disabled={!draft.trim()}>
           Send again
         </button>
       </div>

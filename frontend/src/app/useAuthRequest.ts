@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type ApiSession } from "../api";
 import type { TokenResponse } from "../types";
-import { messageFromError, type Notice } from "./types";
+import { messageFromError, passwordRemovedNotice, type Notice } from "./types";
 
 type AuthMethod = "password" | "google" | "apple" | "email" | "code" | "link";
 
@@ -31,7 +31,9 @@ export function useAuthRequest(
     // single-use token must neither be consumed twice nor lose its result.
     const request = linkRequest.current ??= api.consumeMagicLink(magicToken);
     request.then(tokens => {
-      if (active) setSession({ accessToken: tokens.access_token, refreshToken: tokens.refresh_token });
+      if (!active) return;
+      if (tokens.password_removed) setNotice(passwordRemovedNotice());
+      setSession({ accessToken: tokens.access_token, refreshToken: tokens.refresh_token });
     }).catch(error => {
       if (active) setNotice(messageFromError(error));
     }).finally(() => {

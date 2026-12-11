@@ -15,13 +15,16 @@ export class ApiError extends Error {
   status: number;
   code: string;
   requestId: string;
+  // Seconds the server asked us to wait, from a 429 or 503; undefined otherwise.
+  retryAfterSeconds?: number;
 
-  constructor(message: string, status: number, code = "request_failed", requestId = "") {
+  constructor(message: string, status: number, code = "request_failed", requestId = "", retryAfterSeconds?: number) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.requestId = requestId;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -30,11 +33,16 @@ export type ApiSession = SessionTokenPair;
 type SessionAccess = {
   get: () => ApiSession | null;
   set: (session: ApiSession | null) => void;
+  stored?: () => ApiSession | null;
 };
 
 let sessionAccess: SessionAccess | null = null;
 const sessionRecovery = createSessionRecovery(
-  { get: () => sessionAccess?.get() ?? null, set: next => sessionAccess?.set(next) },
+  {
+    get: () => sessionAccess?.get() ?? null,
+    set: next => sessionAccess?.set(next),
+    stored: () => sessionAccess?.stored?.() ?? null,
+  },
   async refreshToken => {
     const tokens = await request<TokenResponse>("/v1/auth/refresh", {
       method: "POST", token: null, skipAuthRefresh: true,
@@ -47,6 +55,11 @@ const sessionRecovery = createSessionRecovery(
 
 export function configureApiSession(access: SessionAccess | null) {
   sessionAccess = access;
+}
+
+/** For loops that outlive one access token, such as a vault upload or a draft sync. */
+export function followSessionToken(token: string): () => string {
+  return sessionRecovery.follow(token);
 }
 
 type RequestOptions = {
@@ -105,11 +118,13 @@ async function parseResponse<T>(response: Response, requestId: string): Promise<
       body = {};
     }
     const error = body.error;
+    const retryAfter = Number(response.headers.get("Retry-After"));
     throw new ApiError(
       error?.message || response.statusText || "Request failed",
       response.status,
       error?.code || "request_failed",
       error?.request_id || response.headers.get("X-Request-ID") || requestId,
+      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
     );
   }
 

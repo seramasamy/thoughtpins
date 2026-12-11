@@ -42,6 +42,38 @@ def test_chat_endpoint_replies_and_persists_style_memory(isolated_db, monkeypatc
         session.close()
 
 
+def test_a_chat_reply_builds_its_memory_context_once(isolated_db, monkeypatch):
+    """The reported context size is the reply's own context, not a second build of it."""
+    from thoughtpins.api import app
+    from thoughtpins.chat import engine, reply
+    from thoughtpins.memory.context_package import build_memory_context_package
+
+    builds: list[str] = []
+
+    def counting_build(*args, **kwargs) -> str:
+        builds.append(build_memory_context_package(*args, **kwargs))
+        return builds[-1]
+
+    monkeypatch.setattr(reply, "build_memory_context_package", counting_build)
+    monkeypatch.setattr(engine, "build_memory_context_package", counting_build)
+
+    class FakeLlm:
+        def chat(self, messages: list[dict], temperature: float, max_tokens: int) -> str:
+            return "Sounds like a good week."
+
+    monkeypatch.setattr("thoughtpins.chat.reply.get_llm_client", lambda: FakeLlm())
+
+    response = TestClient(app).post(
+        "/v1/chat",
+        json={"text": "yo bro whats up", "surface": "web", "conversation_id": "main"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["route_type"] == "chat"
+    assert len(builds) == 1
+    assert response.json()["context_size_chars"] == len(builds[0]) > 0
+
+
 def test_chat_endpoint_only_mirrors_direct_address_when_explicitly_selected(isolated_db, monkeypatch):
     from thoughtpins.api import app
 
@@ -422,3 +454,242 @@ def test_chat_endpoint_natural_mark_that_as_chat_demotes_latest_save(isolated_db
         assert entry.processed_status == CHAT_STATUS
     finally:
         session.close()
+
+
+def _save_chat_entry(user_id: str, text: str, *, hour: int, status: str = "completed", private: bool = False) -> str:
+    from datetime import datetime
+
+    from thoughtpins.db import RawEntry
+    from thoughtpins.store import get_session
+    from thoughtpins.utils import hash_text
+
+    with get_session() as session:
+        entry = RawEntry(
+            user_id=user_id,
+            created_at_utc=datetime(2026, 12, 1, hour, 0),
+            source="web_chat",
+            telegram_chat_id="web:main",
+            raw_text=text,
+            content_hash=hash_text(text),
+            is_private=private,
+            processed_status=status,
+        )
+        session.add(entry)
+        session.commit()
+        return entry.id
+
+
+def _confirm(client: TestClient, text: str):
+    pending = client.post("/v1/chat", json={"text": text, "surface": "web", "conversation_id": "main"})
+    return client.post(
+        "/v1/chat",
+        json={
+            "text": "confirm",
+            "surface": "web",
+            "conversation_id": "main",
+            "pending_action_id": pending.json()["metadata"]["pending_action_id"],
+            "confirm_action": True,
+        },
+    )
+
+
+def test_chat_undo_deletes_an_entry_a_background_job_saved(isolated_db):
+    """Undo cleared nothing that pointed at the entry, so the job's link failed its foreign key."""
+    from thoughtpins.api import app
+    from thoughtpins.db import IngestionJob, RawEntry
+    from thoughtpins.store import get_session
+    from thoughtpins.users import get_or_create_default_user
+
+    with get_session() as session:
+        user_id = get_or_create_default_user(session=session).id
+    entry_id = _save_chat_entry(user_id, "The spare key is under the blue pot.", hour=9)
+    with get_session() as session:
+        job = IngestionJob(
+            user_id=user_id,
+            source="web_chat",
+            raw_text="The spare key is under the blue pot.",
+            entry_id=entry_id,
+            status="completed",
+        )
+        session.add(job)
+        session.commit()
+        job_id = job.id
+
+    response = _confirm(TestClient(app), "undo that")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "undone"
+    with get_session() as session:
+        assert session.get(RawEntry, entry_id) is None
+        job = session.get(IngestionJob, job_id)
+        assert (job.entry_id, job.raw_text) == (None, "")
+
+
+def test_a_queue_outage_while_chat_saves_a_note_still_answers_queued(isolated_db, monkeypatch):
+    """The job row is already saved, so a 500 would only make the app send a second copy."""
+    from thoughtpins import jobs
+    from thoughtpins.api import app
+    from thoughtpins.config import config
+    from thoughtpins.db import IngestionJob
+    from thoughtpins.store import get_session
+
+    for target in (config, type(config)):
+        monkeypatch.setattr(target, "PROCESS_ENTRIES_ASYNC", True)
+
+    def broker_down(job_id, user_id=None):
+        raise ConnectionError("fixture broker unavailable")
+
+    monkeypatch.setattr(jobs, "enqueue_ingestion_job", broker_down)
+
+    response = TestClient(app).post(
+        "/v1/chat",
+        json={"text": "journal: Walked to the lake with Maya.", "surface": "web", "conversation_id": "main"},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "queued"
+    with get_session() as session:
+        assert session.get(IngestionJob, body["job_id"]).status == "retry"
+
+
+def test_that_was_just_chat_and_save_that_leave_private_entries_alone(isolated_db, monkeypatch):
+    """Demoting a private entry, or saving it again as a journal turn, would make its text ordinary."""
+    from thoughtpins.api import app
+    from thoughtpins.chat.style_memory import CHAT_STATUS
+    from thoughtpins.crypto import maybe_decrypt_text
+    from thoughtpins.db import RawEntry
+    from thoughtpins.llm import ExtractedMemory, ExtractionResult
+    from thoughtpins.store import get_session
+    from thoughtpins.users import get_or_create_default_user
+
+    monkeypatch.setattr(
+        "thoughtpins.ingestion.pipeline.extract_from_entry",
+        lambda text, local_datetime: ExtractionResult(memories=[ExtractedMemory(memory_type="event", text=text)]),
+    )
+    with get_session() as session:
+        user_id = get_or_create_default_user(session=session).id
+    journal_id = _save_chat_entry(user_id, "Booked the flights for March.", hour=8)
+    _save_chat_entry(user_id, "Thinking about painting the hallway green.", hour=9, status=CHAT_STATUS)
+    private_id = _save_chat_entry(user_id, "A private note.", hour=10, status="stored_private", private=True)
+    _save_chat_entry(user_id, "A private chat turn.", hour=11, status=CHAT_STATUS, private=True)
+    client = TestClient(app)
+
+    marked = client.post("/v1/chat", json={"text": "that was just chat", "surface": "web", "conversation_id": "main"})
+    saved = client.post("/v1/chat", json={"text": "save that", "surface": "web", "conversation_id": "main"})
+
+    assert marked.json()["metadata"]["entry_id"] == journal_id
+    with get_session() as session:
+        assert session.get(RawEntry, private_id).processed_status == "stored_private"
+        saved_entry = session.get(RawEntry, saved.json()["entry_id"])
+        assert maybe_decrypt_text(saved_entry.raw_text) == "Thinking about painting the hallway green."
+
+
+def test_that_was_just_chat_removes_the_facts_the_entry_added_to_a_person(isolated_db, monkeypatch):
+    """Demotion deleted the entry's mentions but left its facts on the person, still shown and sent to the model."""
+    from thoughtpins.api import app
+    from thoughtpins.db import Entity
+    from thoughtpins.ingestion.pipeline import process_message
+    from thoughtpins.llm import EntityAttribute, ExtractedEntity, ExtractedMemory, ExtractionResult
+    from thoughtpins.store import get_session
+    from thoughtpins.users import get_or_create_default_user
+
+    class NoTypeCorrections:
+        def chat(self, *args, **kwargs):
+            return '{"corrections": []}'
+
+    maya = ExtractedEntity(
+        surface_name="Maya", type="person", attributes=[EntityAttribute(key="works_at", value="Acme")]
+    )
+    monkeypatch.setattr(
+        "thoughtpins.ingestion.pipeline.extract_from_entry",
+        lambda text, local_datetime: ExtractionResult(
+            entities=[maya], memories=[ExtractedMemory(memory_type="fact", text=text)]
+        ),
+    )
+    monkeypatch.setattr("thoughtpins.ingestion.extraction.get_llm_client", lambda: NoTypeCorrections())
+    with get_session() as session:
+        user_id = get_or_create_default_user(session=session).id
+        process_message(
+            session, "Maya works at Acme now.", user_id=user_id, telegram_chat_id="web:main", force_journal=True
+        )
+
+    response = TestClient(app).post(
+        "/v1/chat", json={"text": "that was just chat", "surface": "web", "conversation_id": "main"}
+    )
+
+    assert response.json()["status"] == "marked_chat"
+    with get_session() as session:
+        person = session.query(Entity).filter(Entity.user_id == user_id, Entity.canonical_name == "Maya").one()
+        assert person.attributes_json == []
+
+
+def test_undoing_a_private_entry_does_not_repeat_its_text_into_chat_history(isolated_db):
+    from thoughtpins.api import app
+    from thoughtpins.store import get_session
+    from thoughtpins.users import get_or_create_default_user
+
+    with get_session() as session:
+        user_id = get_or_create_default_user(session=session).id
+    _save_chat_entry(
+        user_id, "Private: the test results came back clear.", hour=9, private=True, status="stored_private"
+    )
+
+    response = _confirm(TestClient(app), "undo that")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "undone"
+    assert "test results" not in response.text
+
+
+def _remember(text: str) -> None:
+    from datetime import date
+
+    from thoughtpins.db import Memory, RawEntry
+    from thoughtpins.store import get_session
+    from thoughtpins.users import get_or_create_default_user
+    from thoughtpins.utils import hash_text
+
+    with get_session() as session:
+        user_id = get_or_create_default_user(session=session).id
+        entry = RawEntry(user_id=user_id, raw_text=text, content_hash=hash_text(text), processed_status="completed")
+        session.add(entry)
+        session.flush()
+        session.add(
+            Memory(user_id=user_id, raw_entry_id=entry.id, memory_type="event", text=text, local_date=date.today())
+        )
+        session.commit()
+
+
+class _ProviderDown(RuntimeError):
+    status_code = 503
+
+
+def test_ask_answers_from_saved_memory_when_the_model_provider_is_down(isolated_db, monkeypatch):
+    from thoughtpins.api import app
+
+    class DownLlm:
+        def chat(self, *args, **kwargs):
+            raise _ProviderDown("upstream unavailable")
+
+    monkeypatch.setattr("thoughtpins.chat.memory_answer.get_llm_client", lambda: DownLlm())
+    _remember("Walked the harbour with Priya.")
+
+    response = TestClient(app).get("/v1/ask", params={"q": "When did I walk the harbour?"})
+
+    assert response.status_code == 200, response.text
+    assert "Walked the harbour with Priya." in response.json()["answer"]
+
+
+def test_ask_still_reports_a_failure_that_is_not_an_outage(isolated_db, monkeypatch):
+    from thoughtpins.api import app
+
+    class BrokenLlm:
+        def chat(self, *args, **kwargs):
+            raise TypeError("a bug, not an outage")
+
+    monkeypatch.setattr("thoughtpins.chat.memory_answer.get_llm_client", lambda: BrokenLlm())
+
+    response = TestClient(app, raise_server_exceptions=False).get("/v1/ask", params={"q": "Anything?"})
+
+    assert response.status_code == 500

@@ -3,7 +3,21 @@ type Snapshot = { session: SessionTokenPair; lineage: object };
 type Access = {
   get: () => SessionTokenPair | null;
   set: (session: SessionTokenPair | null) => void;
+  /** The session saved for every tab of this browser, read fresh. */
+  stored?: () => SessionTokenPair | null;
 };
+
+/** The account a token was issued to. Only read here; the server verifies it. */
+function tokenSubject(token: string): string | null {
+  try {
+    const payload = token.split(".")[1];
+    if (!payload) return null;
+    const claims = JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/"))) as { sub?: unknown };
+    return typeof claims.sub === "string" && claims.sub ? claims.sub : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Rotate once per session; an older request never adopts a different account. */
 export function createSessionRecovery(
@@ -42,7 +56,18 @@ export function createSessionRecovery(
     }).catch(error => {
       // Logout, a new login, or unmount may have replaced the original account.
       // Neither success nor rejection from the older operation may overwrite it.
-      if (access.get() === current.session && isRejected(error)) access.set(null);
+      if (access.get() !== current.session || !isRejected(error)) throw error;
+      // Another tab may have spent the shared refresh token first. Its renewal
+      // is in storage, and signing out here would erase that tab's session too.
+      const renewed = access.stored?.();
+      const subject = tokenSubject(current.session.accessToken);
+      if (renewed && renewed.refreshToken !== current.session.refreshToken
+        && subject && tokenSubject(renewed.accessToken) === subject) {
+        lineages.set(renewed, current.lineage);
+        access.set(renewed);
+        return renewed;
+      }
+      access.set(null);
       throw error;
     }).finally(() => {
       if (pending?.promise === promise) pending = null;
@@ -51,5 +76,19 @@ export function createSessionRecovery(
     return promise;
   }
 
-  return { capture, recover };
+  /**
+   * The token for each next step of work that began with `token`. Work that
+   * outlives a renewal continues with the renewed token; a sign-out or another
+   * sign-in leaves it on the old one, which the server then refuses.
+   */
+  function follow(token: string): () => string {
+    const start = capture();
+    if (!start || start.session.accessToken !== token) return () => token;
+    return () => {
+      const now = capture();
+      return now && now.lineage === start.lineage ? now.session.accessToken : token;
+    };
+  }
+
+  return { capture, recover, follow };
 }

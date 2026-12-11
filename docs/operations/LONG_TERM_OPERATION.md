@@ -21,8 +21,12 @@ fixes below needs a code change.
   refuses a commit without a green CI run and confirms the running revision
   afterwards. `/health` and `/ready` report that revision.
 - **No dated checks in the running service.** Nothing in the server refuses to
-  start after a date. The date-limited checks (dependency-audit exceptions,
-  store-policy reviews) run only in CI, on a push.
+  start after a date. The only dated CI check is the dependency-audit exception
+  list, which is empty. The store-policy review dates age into a CI warning, not
+  a failure, so they cannot block a deploy. They fail `scripts/release_check.py`
+  (the strict release gate, run by hand or from the manual strict-release
+  workflow) and the closed-beta evidence collection, which pass
+  `--require-fresh-policy-review`; `ci.yml` does not.
 
 ## What can change by itself
 
@@ -35,7 +39,7 @@ redeploys that service, so set it on both.
 | OpenAI retires `text-embedding-3-small` | Saving still works. Search keeps answering from its keyword, phrase, graph and entry channels, without meaning-based matches. | Set `OPENAI_EMBEDDING_MODEL` to a current embedding model. The model name is part of the index identity, so the service starts a new collection. The worker's full repair pass, at start-up and then once a day, re-embeds the memories in batches (pages of 128, up to ten minutes per pass). A large index takes several passes; restarting the worker starts another. |
 | OpenAI retires `whisper-1` | Voice notes fail to transcribe. Text capture is unaffected. | Set `TRANSCRIPTION_MODEL` to a current transcription model. Voice uses its own key, `TRANSCRIPTION_API_KEY`. |
 | A provider key is revoked or runs out of credit | The same symptoms as a retired model, for that capability only. | Replace whichever key that capability uses (`LLM_API_KEY` for chat and extraction, `OPENAI_API_KEY` for embeddings, `TRANSCRIPTION_API_KEY` for voice), or add credit. |
-| The Qdrant Cloud cluster is suspended or removed | Search answers from the other channels; `/ready` reports `vector` not ok, so a new deploy fails its health check while the running one keeps serving. | First check in the Qdrant console whether the cluster can be reactivated. If it was deleted, create one, set `QDRANT_URL` and `QDRANT_API_KEY` on both services, keep the same embedding model, and redeploy. The worker's full repair pass (at start-up, then daily) rebuilds the index from PostgreSQL in batches; the worker logs report scanned, missing and indexed counts. A ready, empty index is not yet a recovered one. |
+| The Qdrant Cloud cluster is suspended or removed | Search answers from the other channels; `/ready` reports `vector` not ok. Deploys still go live: Railway's health check, `/ready/api`, covers only the database and Redis. `scripts/deploy_railway.py` then reports the vector store as not ready and exits with an error, after both services are on the new build. | First check in the Qdrant console whether the cluster can be reactivated. If it was deleted, create one, set `QDRANT_URL` and `QDRANT_API_KEY` on both services, keep the same embedding model, and redeploy. The worker's full repair pass (at start-up, then daily) rebuilds the index from PostgreSQL in batches; the worker logs report scanned, missing and indexed counts. A ready, empty index is not yet a recovered one. |
 | Resend stops sending | "Email me a sign-in link" stops working. Password and Google sign-in are unaffected. | Replace `RESEND_API_KEY`, or ignore it. |
 | Google changes OAuth requirements | "Continue with Google" may stop working. Email and password still work. | Review the OAuth client in Google Cloud. |
 | The Sentry project is removed | Error reports stop arriving. The service is unaffected. | Replace `SENTRY_DSN`, or remove it. |
@@ -50,7 +54,15 @@ redeploys that service, so set it on both.
   Keep auto-renew on at the registrar.
 - **Storage.** The Postgres and Redis volumes are 500 MB each. In December 2026
   they held about 123 MB and 36 KB. Growth comes from saved content, so it is
-  negligible without users.
+  negligible without users. Uploaded originals count against a per-account
+  limit (`ATTACHMENT_STORAGE_LIMIT_BYTES`, 100 MB by default), and the worker clears expired sign-in links, idempotency records, old
+  sessions and abandoned vault uploads on its own.
+- **The base images.** The `Dockerfile` pins its Node and Python images by
+  digest, so their operating-system packages never update on their own. Once a
+  year, or when an advisory names them, move both digests to the current
+  `node:22-alpine` and `python:3.13-slim` builds in one pull request. When
+  Debian stops serving the image's release, `apt-get update` in the build fails
+  until this is done.
 
 ## Repository automation
 
@@ -58,6 +70,15 @@ redeploys that service, so set it on both.
   version-update pull requests, so none pile up while the project is unchanged.
   GitHub still sends security alerts. Acting on one takes a single pull request,
   a green CI run, and `scripts/deploy_railway.py`.
+- **CI runs on a pinned runner image,** `ubuntu-24.04`, so a new default image
+  cannot change the deploy gate unannounced. GitHub announces an image's
+  retirement months ahead; then move `runs-on` to the next LTS image. If CI
+  breaks for a reason unrelated to the code, `scripts/deploy_railway.py
+  --skip-ci-check` still deploys; run the test suite locally first.
+- **If the worker is stopped,** `/ready` reports it, and the deploy script cannot
+  read which commit the worker runs. Deploy as usual with `--since <sha>`, the
+  API's commit from `/health`: the API goes live (its health check covers only
+  the database and Redis), and the worker deploys after it.
 - **The daily heartbeat** (`.github/workflows/production-heartbeat.yml`) checks
   `/ready`, which also queries the vector store. The service does not depend
   on it. GitHub turns off scheduled workflows in a repository with no activity

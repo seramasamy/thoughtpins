@@ -81,7 +81,9 @@ def _canonicalize_public_url(url: str) -> str:
     value = (url or "").strip()
     parsed = urlparse(value)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        return value
+        # Shown to the user as "Open original": a page's canonical tag can name
+        # any scheme, so anything but a web address is dropped.
+        return ""
     query = [
         (key, item)
         for key, item in parse_qsl(parsed.query, keep_blank_values=True)
@@ -113,7 +115,7 @@ def _finalize_fetched_source(
     metadata: dict | None = None,
 ) -> FetchedSource:
     clean_text = _clean_text(text)
-    canonical_url = _canonicalize_public_url(canonical_url or url)
+    canonical_url = _canonicalize_public_url(canonical_url) or _canonicalize_public_url(url)
     source_domain = source_domain or (urlparse(canonical_url).hostname or "")
     paywall_detected = _detect_paywall(clean_text)
     restricted_domain = any(

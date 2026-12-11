@@ -156,7 +156,8 @@ async def _execute_durable_chat_turn(update: Update, text: str) -> None:
     finally:
         session.close()
 
-    await message.reply_text(trim_for_telegram(result.reply))
+    # A model reply can carry a link; Telegram would fetch its preview unclicked.
+    await message.reply_text(trim_for_telegram(result.reply), disable_web_page_preview=True)
 
 
 async def _execute_natural_command_route(

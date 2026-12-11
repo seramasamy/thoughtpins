@@ -1,4 +1,4 @@
-import { Loader2, LogOut, ShieldCheck } from "lucide-react";
+import { Loader2, LogOut, RefreshCw, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import type { ClientConfigResponse } from "../types";
 import { BrandMark, NoticeBanner, PrimaryButton, SecondaryButton } from "../components/ui";
@@ -54,6 +54,40 @@ export function AIConsentScreen({
           <PrimaryButton type="button" disabled={!confirmed || busy} onClick={onAccept}>
             {busy ? <Loader2 className="spin" size={16} /> : <ShieldCheck size={16} />}
             Continue
+          </PrimaryButton>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+/** Shown when the consent check itself could not be made, which says nothing either way. */
+export function ConsentCheckRetryScreen({
+  onRetry,
+  onSignOut,
+  notice,
+  clearNotice,
+}: {
+  onRetry: () => void;
+  onSignOut: () => Promise<void>;
+  notice: Notice | null;
+  clearNotice: () => void;
+}) {
+  return (
+    <main className="auth-layout">
+      <section className="panel auth-panel auth-consent-panel" aria-labelledby="consent-retry-title">
+        <BrandMark />
+        <div className="auth-heading">
+          <h1 id="consent-retry-title">Could not reach Thought Pins</h1>
+          <p>Your account settings did not load, so nothing has changed. Try again once you are back online.</p>
+        </div>
+        {notice && <NoticeBanner notice={notice} clear={clearNotice} />}
+        <div className="button-row auth-consent-actions">
+          <SecondaryButton type="button" onClick={onSignOut}>
+            <LogOut size={16} /> Sign out
+          </SecondaryButton>
+          <PrimaryButton type="button" onClick={onRetry}>
+            <RefreshCw size={16} /> Try again
           </PrimaryButton>
         </div>
       </section>

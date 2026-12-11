@@ -60,7 +60,6 @@ matches `MARKETING_VERSION` in `project.yml` before you attach a build.
 > • A recap of your day, week, or month
 > • Ask questions and get answers from your notes
 > • Export your account data as a JSON file, delete entries, or delete your
->   account. A deleted entry's uploaded original is kept until you delete the
 >   account.
 >
 > Only you can see your journal: there is no feed, no profiles, and no other

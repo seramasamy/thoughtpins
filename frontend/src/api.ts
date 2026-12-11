@@ -1,5 +1,4 @@
 import type {
-  AccountExportResponse,
   AskResponse,
   ChatConversationsPageResponse,
   ChatMessagesPageResponse,
@@ -52,6 +51,7 @@ import {
   ApiError,
   blobToBase64,
   configureApiSession,
+  followSessionToken,
   request,
   requestBlob,
   sha256Hex,
@@ -59,7 +59,7 @@ import {
 } from "./api-transport";
 
 // Re-exported so callers keep importing everything from ./api.
-export { ApiError, configureApiSession };
+export { ApiError, configureApiSession, followSessionToken };
 export type { ApiSession };
 
 export const api = {
@@ -145,8 +145,9 @@ export const api = {
   chatConversations(token: string, page = 1, limit = 20) {
     return request<ChatConversationsPageResponse>(`/v1/chat/conversations?page=${page}&limit=${limit}`, { token });
   },
-  chatMessages(token: string, conversationId: string, page = 1, limit = 80) {
-    return request<ChatMessagesPageResponse>(`/v1/chat/conversations/${encodeURIComponent(conversationId)}/messages?page=${page}&limit=${limit}`, { token });
+  chatMessages(token: string, conversationId: string, page = 1, limit = 80, latest = false) {
+    const order = latest ? "&latest=true" : "";
+    return request<ChatMessagesPageResponse>(`/v1/chat/conversations/${encodeURIComponent(conversationId)}/messages?page=${page}&limit=${limit}${order}`, { token });
   },
   memoryCards(token: string, section = "people", q = "", limit = 24) {
     return request<MemoryCardsResponse>(`/v1/memory/cards?section=${encodeURIComponent(section)}&q=${encodeURIComponent(q)}&limit=${limit}`, { token });
@@ -432,8 +433,9 @@ export const api = {
   cancelJob(token: string, jobId: string) {
     return request<JobResponse>(`/v1/jobs/${jobId}/cancel`, { method: "POST", token });
   },
+  // Kept as bytes: the export is only ever saved to a file, never shown.
   exportAccount(token: string) {
-    return request<AccountExportResponse>("/v1/export", { token });
+    return requestBlob("/v1/export", { token });
   },
   deleteAccount(token: string) {
     return request<{ status: string; deleted: Record<string, number> }>("/v1/me", {

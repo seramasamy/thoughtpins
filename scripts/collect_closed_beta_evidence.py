@@ -126,8 +126,12 @@ def main() -> int:
 
     for name, cmd, timeout in [
         ("review account packet", [py, "scripts/check_review_account_packet.py"], 30),
-        ("app store compliance", [py, "scripts/app_store_compliance_check.py"], 30),
-        ("store submission packet", [py, "scripts/check_store_submission_packet.py"], 30),
+        ("app store compliance", [py, "scripts/app_store_compliance_check.py", "--require-fresh-policy-review"], 30),
+        (
+            "store submission packet",
+            [py, "scripts/check_store_submission_packet.py", "--require-fresh-policy-review"],
+            30,
+        ),
         ("review notes packet", [py, "scripts/check_review_notes_packet.py"], 30),
         ("closed-beta deployment packet", [py, "scripts/check_deployment_packet.py"], 30),
         ("web review harness", [py, "scripts/check_web_review_harness.py"], 30),

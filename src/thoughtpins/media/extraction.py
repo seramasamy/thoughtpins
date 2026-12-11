@@ -14,9 +14,17 @@ from thoughtpins.media.attachments import save_media_attachment  # noqa: F401
 from thoughtpins.media.extraction_types import MediaExtraction
 from thoughtpins.media.ocr import read_image_text
 from thoughtpins.media.office import OFFICE_SUFFIXES, extract_office_text
-from thoughtpins.media.pdf import PDF_PAGE_LIMIT, extract_pdf_text  # noqa: F401 - PDF_PAGE_LIMIT compatibility
+from thoughtpins.media.pdf import (  # noqa: F401 - PDF_PAGE_LIMIT compatibility
+    PDF_PAGE_LIMIT,
+    extract_pdf_text,
+    request_ocr_slot,
+)
+from thoughtpins.media.pdf_images import OCR_LONG_SIDE
 
 TEXT_SUFFIXES = {".txt", ".md", ".markdown", ".csv", ".json", ".log"}
+# The decoders Pillow may run on an upload. Anything else it could open, such
+# as EPS or PSD, is refused before decoding.
+IMAGE_FORMATS = ("JPEG", "PNG", "WEBP", "BMP", "TIFF", "GIF")
 
 
 def extract_image_text(content: bytes, *, suffix: str = ".jpg") -> MediaExtraction:
@@ -27,12 +35,17 @@ def extract_image_text(content: bytes, *, suffix: str = ".jpg") -> MediaExtracti
     try:
         from PIL import Image, ImageOps
 
-        reader = _get_ocr_reader()
-        with Image.open(io.BytesIO(content)) as original:
-            if original.width * original.height > 25_000_000:
-                return MediaExtraction(kind="image", error="image_too_large")
-            image = ImageOps.exif_transpose(original).convert("RGB")
-        text = read_image_text(reader, image)
+        with request_ocr_slot() as held:
+            if not held:
+                return MediaExtraction(kind="image", error="ocr_busy")
+            reader = _get_ocr_reader()
+            with Image.open(io.BytesIO(content), formats=IMAGE_FORMATS) as original:
+                if original.width * original.height > 25_000_000:
+                    return MediaExtraction(kind="image", error="image_too_large")
+                image = ImageOps.exif_transpose(original).convert("RGB")
+            # The same ceiling scanned pages get: as much as Tesseract uses.
+            image.thumbnail((OCR_LONG_SIDE, OCR_LONG_SIDE))
+            text = read_image_text(reader, image)
         if text:
             logger.info("OCR extracted {} chars from image", len(text))
         return MediaExtraction(text=text, kind="image", metadata={"engine": getattr(reader, "engine", "easyocr")})

@@ -80,8 +80,8 @@ def _rank_memories_for_query(memories: list[Memory], query: str) -> list[Memory]
             haystack_parts.append(memory.subject_entity.canonical_name)
         if memory.object_entity:
             haystack_parts.append(memory.object_entity.canonical_name)
-        haystack = " ".join(haystack_parts).lower()
-        score = sum(1.0 for token in tokens if token in haystack)
+        # Whole tokens, not substrings: "tom" must not match "Tomorrow".
+        score = float(len(tokens & _context_tokens(" ".join(haystack_parts))))
         if score <= 0:
             continue
         if memory.local_date:
@@ -512,9 +512,17 @@ def build_memory_context_package(
     )
 
 
+# A heading's title runs from its first to its last non-space character. The
+# lazy "(.+?)\s*$" this replaces rescanned a line's inner whitespace once per
+# character, which is quadratic on a long line of the user's own text. Both
+# give the same matches on any text that does not end in whitespace, and the
+# rendered context never does.
+_SECTION_HEADING_RE = re.compile(r"^##\s+(\S(?:[^\n]*\S)?)\s*$", re.MULTILINE)
+
+
 def _context_section_stats(context_text: str) -> list[dict[str, int | str]]:
     """Return heading-level sizes without returning private memory content."""
-    matches = list(re.finditer(r"^##\s+(.+?)\s*$", context_text, flags=re.MULTILINE))
+    matches = list(_SECTION_HEADING_RE.finditer(context_text))
     sections: list[dict[str, int | str]] = []
     for index, match in enumerate(matches):
         start = match.end()

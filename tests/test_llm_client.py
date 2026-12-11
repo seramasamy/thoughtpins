@@ -291,3 +291,29 @@ def test_json_parser_rejects_non_object_roots() -> None:
     from thoughtpins.llm.openai_compatible_client import _parse_json
 
     assert _parse_json('[{"memory":"not an extraction object"}]') is None
+
+
+def test_a_failed_embedding_call_leaves_the_memory_unindexed_for_the_repair_sweep(isolated_db, monkeypatch):
+    """The default llm provider used to answer a failed call with hashes of the
+    text, stored as real vectors: the sweep saw them as indexed and search
+    ranked arbitrary memories as matches."""
+    from thoughtpins.config import config
+    from thoughtpins.llm.client import OpenAICompatibleLLMClient
+    from thoughtpins.memory.vector_store import VectorStore
+
+    class UnreachableEmbeddings:
+        def create(self, **kwargs):
+            raise ConnectionError("embedding endpoint unreachable")
+
+    client = OpenAICompatibleLLMClient.__new__(OpenAICompatibleLLMClient)
+    client._client = SimpleNamespace(embeddings=UnreachableEmbeddings())
+    monkeypatch.setattr("thoughtpins.llm.openai_compatible_client.get_llm_client", lambda: client)
+    for target in (config, type(config)):
+        monkeypatch.setattr(target, "EMBEDDING_PROVIDER", "llm")
+
+    store = VectorStore()
+    store.initialize()  # the default provider, on the in-memory backend
+    with pytest.raises(ConnectionError):
+        store.add(["memory-1"], ["I adopted a dog named Rex."], [{"user_id": "owner"}])
+    assert store.missing_ids(["memory-1"]) == ["memory-1"]
+    assert store.search("What pet do I have?", user_id="owner") == []

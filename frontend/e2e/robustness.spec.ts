@@ -180,3 +180,131 @@ for (const width of [320, 1440]) {
     await expect(composer(page)).toBeVisible();
   });
 }
+
+test("sending a failed message again reuses its message id", async ({ page }) => {
+  await boot(page);
+  const sent: Array<{ messageId: unknown; key: string | undefined }> = [];
+  await page.route("**/v1/chat", route => {
+    sent.push({ messageId: route.request().postDataJSON().message_id, key: route.request().headers()["idempotency-key"] });
+    return sent.length === 1
+      ? route.fulfill({ status: 503, json: { error: { message: "Please try again shortly." } } })
+      : route.fallback();
+  });
+  await composer(page).fill("A fictional note sent twice.");
+  await composer(page).press("Enter");
+  await expect(page.getByText("Please try again shortly.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(page.getByText(reply, { exact: true })).toBeVisible();
+  expect(sent).toHaveLength(2);
+  expect(sent[0].messageId).toBeTruthy();
+  expect(sent[1]).toEqual(sent[0]);
+  await composer(page).fill("A different fictional note.");
+  await composer(page).press("Enter");
+  await expect.poll(() => sent.length).toBe(3);
+  expect(sent[2].messageId).not.toBe(sent[0].messageId);
+});
+
+test("a failed request is announced as an alert", async ({ page }) => {
+  await boot(page);
+  await page.route("**/v1/chat", route => route.fulfill({ status: 503, json: { error: { message: "Please try again shortly." } } }));
+  await composer(page).fill("A fictional question.");
+  await composer(page).press("Enter");
+  await expect(page.getByRole("alert").filter({ hasText: "Please try again shortly." })).toBeVisible();
+});
+
+test("a note saved from chat is labelled as saved to the journal", async ({ page }) => {
+  await boot(page);
+  await page.route("**/v1/chat", route => route.fulfill({ json: {
+    status: "queued", route_type: "journal_entry", reply: "Saved. Processing in the background.", user_message_id: "saved-note-fixture",
+  } }));
+  await composer(page).fill("journal: a fictional walk by the river.");
+  await composer(page).press("Enter");
+  await expect(page.locator(".chat-message-row.assistant .classification-label")).toHaveText("Saved as journal");
+});
+
+test("a shared file cannot be edited like a typed message", async ({ page }) => {
+  await boot(page);
+  await page.getByLabel("Choose a file to attach").setInputFiles({
+    name: "fictional-note.txt", mimeType: "text/plain", buffer: Buffer.from("A fictional note about a copper lantern."),
+  });
+  await expect(page.getByText("Read 48 characters and saved to your source library.", { exact: true })).toBeVisible();
+  const shared = page.locator(".chat-message-row.user", { hasText: "Shared fictional-note.txt" });
+  await expect(shared).toBeVisible();
+  await expect(shared.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
+});
+
+test("a refused file is marked as not uploaded", async ({ page }) => {
+  const mock = await boot(page);
+  await page.getByLabel("Choose a file to attach").setInputFiles({
+    name: "homework.doc", mimeType: "application/msword", buffer: Buffer.from("fictional legacy document"),
+  });
+  await expect(page.getByText(/This file format is not supported yet/)).toBeVisible();
+  await expect(page.locator(".chat-message-row.user", { hasText: "Shared homework.doc" })).toContainText("Not uploaded");
+  expect(mock?.getUploadPostCount()).toBe(0);
+});
+
+test("the message editor hides its label and styles its buttons", async ({ page }) => {
+  await boot(page);
+  await composer(page).fill("Original question");
+  await composer(page).press("Enter");
+  await expect(page.getByText(reply, { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Restore conversation" }).click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Edit your message and send it again" })).toBeFocused();
+  const label = page.locator("label", { hasText: "Edit your message and send it again" });
+  expect((await label.boundingBox())?.width ?? 0).toBeLessThanOrEqual(1);
+  for (const name of ["Cancel", "Send again"]) {
+    const height = await page.getByRole("button", { name, exact: true }).evaluate(button => button.getBoundingClientRect().height);
+    expect(height).toBeGreaterThanOrEqual(36);
+  }
+});
+
+test("a slow answer to an earlier memory search never replaces the current results", async ({ page }) => {
+  await installMockApi(page, "local", 0, "product");
+  let releaseEarlier!: () => void;
+  const earlier = new Promise<void>(resolve => { releaseEarlier = resolve; });
+  const card = (name: string) => ({
+    id: `entity-${name.replace(/\W+/g, "-")}`, name, type: "person", subtitle: "Fictional fixture",
+    memory_count: 1, mention_count: 1, relationship_count: 0,
+  });
+  await page.route(url => url.pathname === "/v1/memory/cards", async route => {
+    const query = new URL(route.request().url()).searchParams.get("q") || "";
+    if (query === "Ma") await earlier;
+    await route.fulfill({ json: { section: "people", query, sections: {}, total: 1,
+      items: [card(query === "Ma" ? "Marcus from the earlier search" : `Maya for ${query || "everyone"}`)] } });
+  });
+  await page.goto("/app/");
+  await page.getByRole("navigation", { name: "Primary", exact: true }).getByRole("button", { name: "People", exact: true }).click();
+  const search = page.getByLabel("Search memory");
+  const earlierRequest = page.waitForRequest(request => new URL(request.url()).searchParams.get("q") === "Ma");
+  await search.fill("Ma");
+  await earlierRequest;
+  await search.fill("Maya");
+  await expect(page.getByText("Maya for Maya", { exact: true })).toBeVisible();
+  const earlierResponse = page.waitForResponse(response => new URL(response.url()).searchParams.get("q") === "Ma");
+  releaseEarlier();
+  await earlierResponse;
+  // Give the late response time to render, if it were going to.
+  await page.waitForTimeout(300);
+  await expect(page.getByText("Marcus from the earlier search", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Maya for Maya", { exact: true })).toBeVisible();
+});
+
+test("a message the server already holds under its id is sent again with a fresh id", async ({ page }) => {
+  await boot(page);
+  const ids: unknown[] = [];
+  await page.route("**/v1/chat", route => {
+    ids.push(route.request().postDataJSON().message_id);
+    return ids.length === 1
+      ? route.fulfill({ status: 409, json: { error: { code: "idempotency_conflict", message: "Idempotency-Key was already used for a different request" } } })
+      : route.fallback();
+  });
+  await composer(page).fill("A fictional note the server already saw.");
+  await composer(page).press("Enter");
+  await expect(page.getByText("Idempotency-Key was already used for a different request", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(page.getByText(reply, { exact: true })).toBeVisible();
+  expect(ids).toHaveLength(2);
+  expect(ids[1]).toBeTruthy();
+  expect(ids[1]).not.toBe(ids[0]);
+});

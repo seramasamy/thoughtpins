@@ -87,3 +87,14 @@ def test_does_not_duplicate_existing_expense_or_reminder() -> None:
     assert result is initial
     assert len(result.expenses) == 1
     assert len(result.action_items) == 1
+
+
+def test_an_amount_with_a_thousands_separator_is_one_expense() -> None:
+    """ "$1,200" was read as "$1", so a rent payment also produced a one-dollar expense."""
+    already_extracted = recover_explicit_facts(
+        ExtractionResult(expenses=[ExtractedExpense(amount=1200.0)]), "I paid $1,200 for rent today."
+    )
+    recovered = recover_explicit_facts(ExtractionResult(), "I paid $1,200.50 for the new laptop at Best Buy.")
+
+    assert [item.amount for item in already_extracted.expenses] == [1200.0]
+    assert [item.amount for item in recovered.expenses] == [1200.5]

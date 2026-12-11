@@ -18,8 +18,10 @@ Official store references checked on 2026-07-14:
 ## Version Tracks
 
 - API contract: `/v1`, stable through the first public launch.
-- Backend implementation: `API_VERSION`, `1.0.3` since the v1.0.3 patch
-  release (December 2026). Patch releases contain fixes only.
+- Backend implementation: `API_VERSION`, `1.1.0` since the v1.1.0 patch
+  release (December 2026). Releases since then contain fixes, hardening and documentation; v1.1.0 is a
+  minor version because it adds small backwards-compatible API pieces (an optional
+  paging parameter, a sign-in response field, a readiness endpoint).
 - Web app: built from the same repo and served at `/app`.
 - iOS app: native `CFBundleShortVersionString` `1.0.0` plus monotonically
   increasing build string, currently `1` in the unsigned source target.

@@ -49,3 +49,12 @@ export function messageFromError(error: unknown): Notice {
   }
   return { tone: "error", text: "Unexpected error" };
 }
+
+/** After a sign-in that proved the address for the first time and removed an unproven password. */
+export function passwordRemovedNotice(): Notice {
+  return {
+    tone: "warn",
+    text: "This address had not been confirmed before, so the account's password was removed and its other "
+      + "sessions were signed out. Set a new password under Settings & account, Sign-in methods.",
+  };
+}

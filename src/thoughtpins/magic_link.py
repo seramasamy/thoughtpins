@@ -145,18 +145,25 @@ def consume_magic_code(session: Session, email: str, code: str) -> str:
         raise MagicLinkInvalid("No sign-in code is outstanding for this address")
     if record.expires_at_utc < _utcnow():
         raise MagicLinkInvalid("Sign-in code expired")
-    if record.code_attempts >= MAX_CODE_ATTEMPTS:
-        raise MagicLinkInvalid("Too many incorrect attempts; request a new code")
 
+    # Spend an attempt before comparing, in one conditional update. Reading the
+    # count and writing it back let parallel guesses all pass the cap.
+    reserved = (
+        session.query(MagicLinkToken)
+        .filter(
+            MagicLinkToken.id == record.id,
+            MagicLinkToken.consumed_at_utc.is_(None),
+            MagicLinkToken.code_attempts < MAX_CODE_ATTEMPTS,
+        )
+        .update({MagicLinkToken.code_attempts: MagicLinkToken.code_attempts + 1}, synchronize_session=False)
+    )
+    session.commit()
+    if reserved != 1:
+        raise MagicLinkInvalid("Too many incorrect attempts; request a new code")
     if not secrets.compare_digest(record.code_hash or "", hash_refresh_token(digits)):
-        # Persist the failed attempt before returning, so a crash or a dropped
-        # connection cannot reset the counter.
-        record.code_attempts = int(record.code_attempts or 0) + 1
-        session.commit()
         raise MagicLinkInvalid("Incorrect sign-in code")
 
-    record.consumed_at_utc = _utcnow()
-    session.commit()
+    _consume(session, record.id)
     return record.email
 
 
@@ -173,9 +180,24 @@ def consume_magic_link(session: Session, token: str) -> str:
     if record.expires_at_utc < _utcnow():
         raise MagicLinkInvalid("Sign-in link expired")
 
-    record.consumed_at_utc = _utcnow()
-    session.commit()
+    _consume(session, record.id)
     return record.email
+
+
+def _consume(session: Session, token_id: str) -> None:
+    """Burn a token exactly once.
+
+    A conditional update: two racing requests can no longer both read it as
+    unused and both sign in.
+    """
+    consumed = (
+        session.query(MagicLinkToken)
+        .filter(MagicLinkToken.id == token_id, MagicLinkToken.consumed_at_utc.is_(None))
+        .update({MagicLinkToken.consumed_at_utc: _utcnow()}, synchronize_session=False)
+    )
+    session.commit()
+    if consumed != 1:
+        raise MagicLinkInvalid("Sign-in link already used")
 
 
 def purge_expired_tokens(session: Session, *, older_than_days: int = 7) -> int:

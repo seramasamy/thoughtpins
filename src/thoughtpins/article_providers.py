@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 from urllib.parse import quote, urlparse
@@ -22,7 +23,7 @@ from thoughtpins.article_parsing import (
     _parse_datetime,
     _parse_jina_markdown,
 )
-from thoughtpins.article_types import FetchedSource
+from thoughtpins.article_types import FetchedSource, _PublicHttpPayload
 from thoughtpins.config import config
 
 
@@ -103,8 +104,17 @@ def _fetch_with_firecrawl(url: str) -> FetchedSource:
     )
 
 
-def _fetch_with_substack_public_feed(url: str) -> FetchedSource:
-    """Read a public Substack post from the publication's official RSS feed."""
+def _fetch_with_substack_public_feed(
+    url: str,
+    *,
+    read_url: Callable[[str], _PublicHttpPayload],
+) -> FetchedSource:
+    """Read a public Substack post from the publication's official RSS feed.
+
+    ``read_url`` is the bounded public reader: a publication on its own domain
+    can redirect anywhere, so every hop is checked and the body is capped like
+    any other fetch.
+    """
     origin = _substack_publication_origin(url)
     if not origin:
         return _metadata_only_source(
@@ -116,14 +126,8 @@ def _fetch_with_substack_public_feed(url: str) -> FetchedSource:
         )
 
     feed_url = origin.rstrip("/") + "/feed"
-    with httpx.Client(
-        timeout=config.ARTICLE_FETCH_TIMEOUT_SECONDS,
-        follow_redirects=True,
-        headers={"User-Agent": config.ARTICLE_USER_AGENT},
-    ) as client:
-        response = client.get(feed_url)
-        response.raise_for_status()
-        feed_text = response.text[: config.ARTICLE_MAX_FETCH_BYTES]
+    payload = read_url(feed_url)
+    feed_text = payload.content.decode(payload.encoding or "utf-8", errors="replace")
 
     item = _parse_substack_feed(feed_text, url)
     if item is None:

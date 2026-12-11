@@ -1,7 +1,7 @@
 import { RefreshCw, Send, Trash2 } from "lucide-react";
 import type { FormEvent } from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../../api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, followSessionToken } from "../../api";
 import type { ScreenProps } from "../../app/types";
 import type { IngestResponse } from "../../types";
 import { EmptyState, IconButton, KeyValue, PrimaryButton, SecondaryButton, StatusPill } from "../../components/ui";
@@ -17,6 +17,9 @@ export function CaptureView({ token, run, ownerId }: ScreenProps & { ownerId: st
   const [queueMessage, setQueueMessage] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<IngestResponse | null>(null);
   const { pending, perform } = useExclusiveAction();
+  // A note keeps one message id until it is saved. Saving it again, or syncing
+  // the local draft a failed save left, reuses it so the server stores it once.
+  const attempt = useRef<{ body: string; messageId: string } | null>(null);
 
   // Drafts belong to the account that wrote them, so the queue waits for it.
   const queue = useMemo(() => {
@@ -53,15 +56,18 @@ export function CaptureView({ token, run, ownerId }: ScreenProps & { ownerId: st
       const submitted = text;
       const body = text.trim();
       if (!body) return;
+      const messageId = attempt.current?.body === body ? attempt.current.messageId : crypto.randomUUID();
+      attempt.current = { body, messageId };
 
       // A queued entry is accepted but not yet enriched. Saying "saved" for both
       // outcomes is what makes a queued entry look finished while its memories are
       // still missing, so the two are reported differently.
       const queuedNotice = "Entry queued. Memories appear once processing finishes.";
-      const result = await run(() => api.ingest(token, body), (response) =>
+      const result = await run(() => api.ingest(token, body, null, messageId), (response) =>
         response?.status === "queued" ? queuedNotice : "Entry saved",
       );
       if (result) {
+        attempt.current = null;
         setSavedAt(new Date());
         setText(current => current === submitted ? "" : current);
         setQueueMessage(null);
@@ -71,11 +77,12 @@ export function CaptureView({ token, run, ownerId }: ScreenProps & { ownerId: st
       }
 
       if (!queue) return;
-      const queued = await run(() => queue.create(body, "queued"));
+      const queued = await run(() => queue.create(body, "queued", messageId));
       if (!queued) {
         setQueueMessage("Could not save locally. Your text is still here; try saving again.");
         return;
       }
+      attempt.current = null;
       setText(current => current === submitted ? "" : current);
       setQueueMessage("Saved locally. Sync queued drafts when the connection or backend is healthy.");
       void refreshDrafts();
@@ -84,8 +91,10 @@ export function CaptureView({ token, run, ownerId }: ScreenProps & { ownerId: st
 
   const syncQueued = async () => {
     if (!queue) return;
+    // A long queue can outlast the access token the sync started with.
+    const liveToken = followSessionToken(token);
     const summary = await run(
-      () => syncDraftQueue(queue, (draft) => api.ingest(token, draft.text, null, draft.id)),
+      () => syncDraftQueue(queue, (draft) => api.ingest(liveToken(), draft.text, null, draft.id)),
       "Draft sync complete",
     );
     if (summary) {

@@ -512,8 +512,7 @@
 .capture-result,
 .legal-summary-card,
 .readiness-card,
-.system-facts,
-.export-box {
+.system-facts {
   border-color: var(--lum-hair);
   background: var(--lum-fill);
   box-shadow: var(--lum-lit), var(--lum-depth);

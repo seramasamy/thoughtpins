@@ -72,4 +72,4 @@ def test_only_nonblocking_metadata_routes_run_on_event_loop():
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
         if isinstance(node, ast.AsyncFunctionDef) and node.decorator_list
     }
-    assert asynchronous == {"health", "readiness", "error_catalog", "client_config"}
+    assert asynchronous == {"health", "readiness", "api_readiness", "error_catalog", "client_config"}

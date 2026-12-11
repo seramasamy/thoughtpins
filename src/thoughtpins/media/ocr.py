@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import os
 import subprocess
 import tempfile
 import threading
 from pathlib import Path
 from typing import Any
+
+from thoughtpins.media.pdf_images import decoder_environment
 
 
 class TesseractReader:
@@ -25,7 +26,8 @@ class TesseractReader:
             capture_output=True,
             timeout=timeout,
             check=True,
-            env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+            # Tesseract reads untrusted images: none of the server's secrets.
+            env=decoder_environment(),
         )
         return [result.stdout.decode("utf-8", errors="replace").strip()]
 

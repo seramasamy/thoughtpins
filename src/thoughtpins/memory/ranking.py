@@ -481,19 +481,33 @@ def _maximal_marginal_relevance(
     lambda_score = policy.diversity_lambda if policy.diversity_lambda is not None else 1.0
     requested_facets = context.requested_facets()
     covered_facets: set[str] = set()
+    # Each remaining candidate's highest similarity to anything selected so far,
+    # kept in step with ``remaining``. Only the newest selection can raise it, so
+    # a round compares against that one item instead of the whole selection,
+    # which made a limit-160 rerank cost seconds of CPU per chat message.
+    max_similarity = [0.0] * len(remaining)
+    selected_entries: set[str] = set()
+
+    def select(index: int) -> None:
+        chosen = remaining.pop(index)
+        max_similarity.pop(index)
+        selected.append(chosen)
+        covered_facets.update(context.facets(chosen))
+        selected_entries.add(chosen.source_entry_id)
+        chosen_tokens = token_cache[chosen.memory_id]
+        for position, candidate in enumerate(remaining):
+            similarity = _jaccard(token_cache[candidate.memory_id], chosen_tokens)
+            if similarity > max_similarity[position]:
+                max_similarity[position] = similarity
 
     while remaining and len(selected) < limit:
         if not selected:
-            first = remaining.pop(0)
-            selected.append(first)
-            covered_facets.update(context.facets(first))
+            select(0)
             continue
         best_index = 0
         best_score = float("-inf")
         for index, candidate in enumerate(remaining):
-            similarity = max(
-                _jaccard(token_cache[candidate.memory_id], token_cache[chosen.memory_id]) for chosen in selected
-            )
+            similarity = max_similarity[index]
             mmr_score = (lambda_score * candidate.score) - ((1 - lambda_score) * similarity)
             if policy.narrative_coverage and requested_facets:
                 marginal_facets = (context.facets(candidate) & requested_facets) - covered_facets
@@ -501,16 +515,12 @@ def _maximal_marginal_relevance(
                 # The bonus is still bounded and applies only after candidate
                 # generation has established baseline relevance.
                 mmr_score += 0.24 * (len(marginal_facets) / len(requested_facets))
-            if any(
-                candidate.source_entry_id and candidate.source_entry_id == chosen.source_entry_id for chosen in selected
-            ):
+            if candidate.source_entry_id and candidate.source_entry_id in selected_entries:
                 mmr_score -= 0.025
             if mmr_score > best_score:
                 best_index = index
                 best_score = mmr_score
-        chosen = remaining.pop(best_index)
-        selected.append(chosen)
-        covered_facets.update(context.facets(chosen))
+        select(best_index)
 
     if not policy.aspect_coverage:
         return _ensure_narrative_coverage(selected, all_candidates, context, policy)

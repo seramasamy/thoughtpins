@@ -3,6 +3,9 @@ export type TokenResponse = {
   refresh_token: string;
   token_type: string;
   expires_in: number;
+  // This sign-in proved the address for the first time and removed a password
+  // nobody had proved, ending the account's other sessions.
+  password_removed?: boolean;
 };
 
 export type ClientConfigResponse = {
@@ -508,12 +511,6 @@ export type DeepHealthResponse = {
   uptime_seconds: number;
   version: string;
   checks: Record<string, { status: string; [key: string]: unknown }>;
-};
-
-export type AccountExportResponse = {
-  exported_at_utc: string;
-  user: Record<string, unknown>;
-  tables: Record<string, unknown[]>;
 };
 
 export type ApiErrorBody = {

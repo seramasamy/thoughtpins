@@ -83,7 +83,8 @@ local/bootstrap/server workflows only.
 
 - `POST /v1/chat`
 - `GET /v1/chat/conversations?page=1&limit=50`
-- `GET /v1/chat/conversations/{conversation_id}/messages?page=1&limit=100`
+- `GET /v1/chat/conversations/{conversation_id}/messages?page=1&limit=100[&latest=true]`
+  (`latest=true` pages back from the newest message; items stay in chronological order)
 - `POST /v1/entries`
 - `GET /v1/entries?page=1&limit=50`
 - `GET /v1/entries/{entry_id}`
@@ -292,6 +293,24 @@ show raw stack traces. Treat these status codes specially:
 ```powershell
 python scripts/export_openapi.py --check
 ```
+
+### Migration notes
+
+**1.1.0.** No client needed a change; these are recorded because the rules above ask for it.
+
+- `GET /v1/chat/conversations/{conversation_id}/messages` accepts an optional
+  `latest=true`. Without it the response is unchanged.
+- `GET /v1/health/deep` returns each check's `status` only to a member token;
+  the other keys (`detail`, counts, configuration flags) are for the operator
+  (an admin account or `X-API-Key`). The `jobs` check keeps its counts.
+- `GET /v1/metrics` answers 403 to a member token; it is for the operator.
+- `GET /v1/graph/html` is removed. It never worked on the hosted service, and
+  no client called it.
+- `page` is capped at 100,000 and the library `offset` at 1,000,000; larger
+  values are a 422 instead of a 500.
+- Validation errors (422) no longer echo the submitted value in `details`.
+- A request body larger than the route allows is a 413 with the usual error
+  envelope, whether or not it declares a `Content-Length`.
 
 ## Native Build Gate
 

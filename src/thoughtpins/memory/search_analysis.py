@@ -7,6 +7,7 @@ import re
 from collections import Counter
 from functools import lru_cache
 
+from thoughtpins.memory.query_terms import fold_for_matching
 from thoughtpins.memory.search_types import _STOP_WORDS, _TOKEN_RE, QueryAnalysis
 
 
@@ -42,7 +43,7 @@ def _normalize_text(text: str) -> str:
 
 
 def _token_sequence(text: str) -> tuple[str, ...]:
-    return tuple(token for token in _TOKEN_RE.findall((text or "").lower()) if token not in _STOP_WORDS)
+    return tuple(token for token in _TOKEN_RE.findall(fold_for_matching(text or "")) if token not in _STOP_WORDS)
 
 
 def _tokens(text: str) -> set[str]:

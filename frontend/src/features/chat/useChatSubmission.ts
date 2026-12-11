@@ -1,5 +1,5 @@
 import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
-import { api } from "../../api";
+import { ApiError, api } from "../../api";
 import type { Runner } from "../../app/types";
 import type { ChatResponse } from "../../types";
 import { confirmationIntent } from "./confirmation";
@@ -11,6 +11,8 @@ export type ThreadMessage = {
   routeType?: string | null;
   status?: string | null;
   createdAt?: string | null;
+  /** The message id a send went out under. */
+  messageId?: string;
 };
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
@@ -54,25 +56,32 @@ export function useChatSubmission(options: Options) {
     if (!body || o.busy || abortRef.current) return;
     const original = o.messages;
     const localId = `local-${crypto.randomUUID()}`;
+    // Sending a failed message again reuses its id, so a turn the server saved
+    // before the reply was lost is recognised rather than saved twice.
+    const failed = supersedesId ? undefined : original.find(item => item.status === "failed" && item.text === body);
+    const messageId = failed?.messageId ?? crypto.randomUUID();
     const controller = new AbortController();
     abortRef.current = controller;
     o.setMessages(current => {
       const cut = supersedesId ? current.findIndex(item => item.id === supersedesId) : -1;
       const kept = cut < 0 ? current : current.slice(0, cut);
       return [...kept.filter(item => !(item.status === "failed" && item.text === body)), {
-        id: localId, role: "user", text: body, createdAt: new Date().toISOString(),
+        id: localId, role: "user", text: body, createdAt: new Date().toISOString(), messageId,
       }];
     });
     // Editing the thread must not discard an unrelated composer draft.
     if (!supersedesId) o.setText("");
 
+    let idConflict = false;
     function recoverDraft() {
       if (supersedesId) {
         o.setMessages(original);
         o.setEditingId(supersedesId);
         o.setEditDraft(rawText);
       } else {
-        o.setMessages(current => current.map(item => item.id === localId ? { ...item, status: "failed" } : item));
+        // After a conflict the id is spent, so the next attempt gets a new one.
+        o.setMessages(current => current.map(item => item.id === localId
+          ? { ...item, status: "failed", messageId: idConflict ? undefined : item.messageId } : item));
         o.setText(current => current || rawText);
       }
     }
@@ -89,10 +98,13 @@ export function useChatSubmission(options: Options) {
       }
       const intent = o.pendingActionId ? confirmationIntent(body) : null;
       const result = await o.run(() => api.chat(o.token, {
-        text: body, conversation_id: "main", include_private: o.includePrivate,
+        text: body, message_id: messageId, conversation_id: "main", include_private: o.includePrivate,
         confirm_action: Boolean(forceConfirm || (o.pendingActionId && intent === "confirm")),
         pending_action_id: o.pendingActionId, supersedes_message_id: supersedesId,
-      }, controller.signal), "");
+      }, controller.signal).catch(error => {
+        idConflict = error instanceof ApiError && error.status === 409 && error.code === "idempotency_conflict";
+        throw error;
+      }), "");
       if (!mounted.current || controller.signal.aborted) return;
       if (!result) { recoverDraft(); return; }
       o.setLastResponse(result);

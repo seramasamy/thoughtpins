@@ -26,6 +26,7 @@ from thoughtpins.audit import record_audit_event
 from thoughtpins.library import find_document, ingest_document_text, ingest_url, list_documents
 from thoughtpins.store import get_session
 from thoughtpins.uploads import decode_upload_content, ingest_upload
+from thoughtpins.vault.import_archive import DIRECT_IMPORT_MAX_NOTE_BYTES, VaultArchiveTooLarge
 from thoughtpins.vault.importer import MAX_ARCHIVE_BYTES, import_obsidian_vault
 from thoughtpins.vault.transfers import (
     VaultTransferStateError,
@@ -163,7 +164,7 @@ def create_library_router(*, current_user_dependency: Callable[..., str]) -> API
     @router.get("/v1/library", response_model=list[LibrarySourceResponse])
     def get_library_sources(
         limit: int = Query(20, ge=1, le=100),
-        offset: int = Query(0, ge=0),
+        offset: int = Query(0, ge=0, le=1_000_000),
         q: str = Query("", max_length=500),
         user_id: str = Depends(current_user_dependency),
     ) -> list[LibrarySourceResponse]:
@@ -291,6 +292,7 @@ def _import_obsidian_vault_sync(
             mode=payload.mode,
             conflict_policy=payload.conflict_policy,
             dry_run=payload.dry_run,
+            max_note_bytes=DIRECT_IMPORT_MAX_NOTE_BYTES,
         )
         record_audit_event(
             session,
@@ -312,6 +314,8 @@ def _import_obsidian_vault_sync(
         return VaultImportResponse(**result.as_dict())
     except HTTPException:
         raise
+    except VaultArchiveTooLarge as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -340,6 +344,8 @@ def _create_vault_upload_sync(payload: VaultUploadCreateRequest, user_id: str) -
             metadata={"transfer_id": transfer.id, "expected_bytes": transfer.expected_bytes},
         )
         return VaultImportSessionResponse(**vault_import_session_payload(transfer))
+    except VaultTransferStateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:

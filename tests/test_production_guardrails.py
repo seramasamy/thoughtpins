@@ -109,7 +109,7 @@ def test_vault_chunk_uploads_sit_in_the_ingest_tier():
     from thoughtpins.api_gateway import _rate_limit_for_path
 
     chunk_path = "/v1/import/obsidian/uploads/some-transfer/chunks"
-    assert _rate_limit_for_path(chunk_path) == config.RATE_LIMIT_INGEST_PER_MINUTE
+    assert _rate_limit_for_path(chunk_path, "PUT") == config.RATE_LIMIT_INGEST_PER_MINUTE
 
 
 def test_client_ip_ignores_sender_written_forwarded_entries():
@@ -174,6 +174,36 @@ def test_hosted_transcription_records_its_spend(monkeypatch):
     assert result.text == "hello"
     assert recorded["operation"] == "transcription"
     assert recorded["cost_usd_override"] == pytest.approx(3 * config.TRANSCRIPTION_COST_PER_MINUTE_USD)
+
+
+def test_an_admin_is_exempt_from_the_spend_cap_though_the_model_client_cannot_say_so(isolated_db, monkeypatch):
+    """The client only knows the tenant id, so the exemption never applied."""
+    import thoughtpins.usage as usage
+    from thoughtpins.store import get_session
+    from thoughtpins.users import get_or_create_default_user, register_user
+
+    for key, value in (
+        ("USAGE_ENFORCEMENT_ENABLED", True),
+        ("USAGE_BUDGET_EXEMPT_ADMINS", True),
+        ("USAGE_MONTHLY_BUDGET_USD", 3.0),
+        ("REDIS_URL", ""),
+    ):
+        monkeypatch.setattr(config, key, value)
+        monkeypatch.setattr(Config, key, value)
+    monkeypatch.setattr(usage, "get_user_month_spend_usd", lambda user_id, **kwargs: 9.0)
+    with get_session() as session:
+        admin_id = get_or_create_default_user(session=session).id
+    member_id = register_user(email="member@example.com").id
+
+    usage.ensure_budget_available(admin_id)  # exactly what the model client passes
+    with pytest.raises(usage.UsageBudgetExceeded):
+        usage.ensure_budget_available(member_id)
+
+    # The service-wide cap is what keeps total spend capped; it applies to admins too.
+    monkeypatch.setattr(config, "USAGE_GLOBAL_MONTHLY_BUDGET_USD", 50.0)
+    monkeypatch.setattr(usage, "get_platform_month_spend_usd", lambda **kwargs: 60.0)
+    with pytest.raises(usage.UsageBudgetExceeded, match="Service spend budget"):
+        usage.ensure_budget_available(admin_id)
 
 
 # ---------------------------------------------------------------- register

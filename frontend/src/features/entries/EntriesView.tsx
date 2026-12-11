@@ -1,16 +1,23 @@
 import { ChevronLeft, ChevronRight, FileText, RefreshCw, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api";
 import type { ScreenProps } from "../../app/types";
 import type { EntriesPageResponse, EntryResponse } from "../../types";
 import { formatDate, parseServerTime } from "../../components/format";
 import { ImportanceRating } from "../../components/ImportanceRating";
 import { ContentSkeleton, EmptyState, IconButton, Panel, PanelTitle, StatusPill, useContentSwap } from "../../components/ui";
+import { useExclusiveAction } from "../../components/useExclusiveAction";
 
 export function EntriesView({ token, run }: ScreenProps) {
   const [page, setPage] = useState(1);
   const [entries, setEntries] = useState<EntriesPageResponse | null>(null);
   const [ratingEntryId, setRatingEntryId] = useState<string | null>(null);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  // Keep and Delete remove the buttons that had focus; a keyboard user is sent
+  // back to the entry's trash button, or to the list's refresh button.
+  const [focusAfter, setFocusAfter] = useState<string | null>(null);
+  const timeline = useRef<HTMLDivElement>(null);
+  const deletion = useExclusiveAction();
   const swap = useContentSwap(entries !== null);
 
   const load = useCallback(async () => {
@@ -22,10 +29,27 @@ export function EntriesView({ token, run }: ScreenProps) {
     void load();
   }, [load]);
 
-  const remove = async (entryId: string) => {
+  // Deleting is permanent, so the trash button only asks. The confirmation
+  // sends one request however often it is clicked.
+  const remove = (entryId: string) => deletion.perform(async () => {
     const result = await run(() => api.deleteEntry(token, entryId), "Entry deleted");
-    if (result) void load();
+    if (!result) return;
+    setConfirmingId(null);
+    setFocusAfter("[data-entries-refresh]");
+    void load();
+  });
+
+  const keep = (entryId: string) => {
+    setConfirmingId(null);
+    setFocusAfter(`[data-entry-delete="${entryId}"]`);
   };
+
+  useEffect(() => {
+    if (!focusAfter) return;
+    const root = timeline.current?.parentElement ?? document;
+    (root.querySelector(focusAfter) as HTMLElement | null)?.focus();
+    setFocusAfter(null);
+  }, [focusAfter]);
 
   const setImportance = async (entryId: string, value: number | null) => {
     setRatingEntryId(entryId);
@@ -47,8 +71,8 @@ export function EntriesView({ token, run }: ScreenProps) {
 
   return (
     <Panel>
-      <PanelTitle icon={<FileText size={18} />} title="Entries" action={<IconButton onClick={load} aria-label="Refresh entries" title="Refresh entries"><RefreshCw size={17} /></IconButton>} />
-      <div className="entry-timeline content-swap stagger">
+      <PanelTitle icon={<FileText size={18} />} title="Entries" action={<IconButton onClick={load} data-entries-refresh aria-label="Refresh entries" title="Refresh entries"><RefreshCw size={17} /></IconButton>} />
+      <div className="entry-timeline content-swap stagger" ref={timeline}>
         {swap !== "ready" && <ContentSkeleton rows={5} label="Loading journal entries" leaving={swap === "leaving"} />}
         {swap !== "loading" && (entries?.items || []).map((entry) => {
           const rail = railDate(entry);
@@ -69,7 +93,15 @@ export function EntriesView({ token, run }: ScreenProps) {
                 <p>{entry.raw_text}</p>
                 <div className="entry-foot">
                   <ImportanceRating value={entry.user_importance} disabled={ratingEntryId === entry.id} onChange={(value) => void setImportance(entry.id, value)} />
-                  <IconButton danger className="entry-delete" onClick={() => remove(entry.id)} aria-label="Delete entry" title="Delete entry"><Trash2 size={16} /></IconButton>
+                  {confirmingId === entry.id ? (
+                    <div className="row-actions entry-delete-confirm" role="group" aria-label="Confirm deleting this entry">
+                      <span className="subtle">Delete permanently?</span>
+                      <button className="quiet-button" type="button" autoFocus disabled={deletion.pending} onClick={() => keep(entry.id)}>Keep</button>
+                      <button className="danger-button" type="button" disabled={deletion.pending} onClick={() => void remove(entry.id)}>Delete</button>
+                    </div>
+                  ) : (
+                    <IconButton danger className="entry-delete" data-entry-delete={entry.id} onClick={() => setConfirmingId(entry.id)} aria-label="Delete entry" title="Delete entry"><Trash2 size={16} /></IconButton>
+                  )}
                 </div>
               </div>
             </article>

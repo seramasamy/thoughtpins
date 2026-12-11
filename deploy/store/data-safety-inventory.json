@@ -70,7 +70,7 @@
                                                           "article-fetch providers, only if configured (ARTICLE_FETCH_PROVIDERS defaults to local fetching): URLs the user submits",
                                                           "Unpaywall: a DOI taken from a saved link, to find an open-access copy"
                                                       ],
-                                "retention":  "Until the user deletes the entry or document, or the account. Deleting an entry keeps its uploaded original, and possibly its search vectors, until account deletion. See retention_note for backups."
+                                "retention":  "Until the user deletes the entry or document, or the account. If removing a deleted entry's search vectors fails, they stay until account deletion. See retention_note for backups."
                             },
                             {
                                 "store_category":  "Audio Data",

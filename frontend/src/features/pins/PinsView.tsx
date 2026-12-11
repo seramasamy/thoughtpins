@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import { api } from "../../api";
 import type { ScreenProps } from "../../app/types";
 import type { LibrarySourceResponse, UploadIngestResponse } from "../../types";
-import { cleanDisplayText, displayStatus, formatShortDate, humanizeIdentifier } from "../../components/format";
+import { cleanDisplayText, displayStatus, firstWebUrl, formatShortDate, humanizeIdentifier } from "../../components/format";
 import { ContentSkeleton, EmptyState, IconButton, PrimaryButton, SecondaryButton, StatusPill, useContentSwap } from "../../components/ui";
 import { runOnEnter } from "../../components/keyboard";
 import { useExclusiveAction } from "../../components/useExclusiveAction";
@@ -163,5 +163,5 @@ function sourceLabel(source: LibrarySourceResponse) {
 }
 
 function originalSourceUrl(source: LibrarySourceResponse) {
-  return source.canonical_url || source.source_url || source.original_url || "";
+  return firstWebUrl(source.canonical_url, source.source_url, source.original_url);
 }

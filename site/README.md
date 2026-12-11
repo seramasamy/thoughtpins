@@ -85,7 +85,8 @@ and changing connections against a controlled display clock.
 `frontend/site-e2e/constellation-scroll.spec.ts` compares every formed node with
 the canonical SVG, and checks reversal, resizing, focus and fallback behavior.
 
-Public diagrams in the repository use the self-contained static
-[retrieval SVG](../docs/architecture/assets/retrieval-pipeline.svg), with a text
+Public diagrams in the repository use self-contained static SVGs, such as the
+[retrieval diagram](../docs/architecture/assets/retrieval-pipeline-dark.svg) (with a
+[light version](../docs/architecture/assets/retrieval-pipeline-light.svg)), with a text
 equivalent beside each use. Do not require GitHub's Mermaid runtime to read the
-architecture. The SVG contains no scripts, external fonts or remote assets.
+architecture. The SVGs contain no scripts, external fonts or remote assets.

@@ -2,7 +2,7 @@ import { Activity, AlertCircle, Archive, BookOpen, Download, KeyRound, Plus, Ref
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api } from "../../api";
 import type { ScreenProps } from "../../app/types";
-import type { AccountExportResponse, DeviceResponse, MeResponse, PreferencesResponse, PreferencesUpdateRequest } from "../../types";
+import type { DeviceResponse, MeResponse, PreferencesResponse, PreferencesUpdateRequest } from "../../types";
 import type { SessionResponse } from "../../types";
 import { IconButton, KeyValue, Panel, SecondaryButton, StatusPill } from "../../components/ui";
 import { SignInMethodsPanel } from "./SignInMethodsPanel";
@@ -10,13 +10,12 @@ import { VaultTransferPanel } from "./VaultTransferPanel";
 import { VoiceArchivePanel } from "./VoiceArchivePanel";
 import { LegalAcceptancesPanel, type LegalDocument, type LegalLinks } from "./LegalAcceptancesPanel";
 import { applyThemeMode, THEME_MODES, useTheme, type ThemeMode } from "../../core/theme";
-import { EncryptedDraftQueue, browserStorage } from "../../core";
+import { EncryptedDraftQueue, browserStorage, readLocal, writeLocal } from "../../core";
 
 const WEB_INSTALL_KEY = "thoughtpins.web_installation.v1";
 const THEME_LABELS: Record<ThemeMode, string> = { auto: "Auto (system)", light: "Light", dark: "Dark" };
 
 export function AccountView({ token, me, run, logout, localMode, legalVersion, legalLinks, voiceArchiveEnabled }: ScreenProps & { me: MeResponse | null; logout: () => Promise<void>; localMode: boolean; legalVersion: string; legalLinks: LegalLinks; voiceArchiveEnabled: boolean }) {
-  const [exported, setExported] = useState<AccountExportResponse | null>(null);
   const [prefs, setPrefs] = useState<PreferencesResponse | null>(null);
   const [devices, setDevices] = useState<DeviceResponse[]>([]);
   const [sessions, setSessions] = useState<SessionResponse[]>([]);
@@ -79,22 +78,15 @@ export function AccountView({ token, me, run, logout, localMode, legalVersion, l
     if (result) void loadSettings();
   };
 
+  // Saved as a file rather than printed on the page, which froze the tab for a large account.
   const doExport = async () => {
-    const result = await run(() => api.exportAccount(token), "Export loaded");
-    if (result) setExported(result);
+    const blob = await run(() => api.exportAccount(token), "Account data downloaded");
+    if (blob) saveDownload(blob, `thought-pins-account-${new Date().toISOString().slice(0, 10)}.json`);
   };
 
   const downloadVault = async () => {
     const blob = await run(() => api.downloadObsidianVault(token), "Vault downloaded");
-    if (!blob) return;
-    const href = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = href;
-    anchor.download = `thought-pins-vault-${new Date().toISOString().slice(0, 10)}.zip`;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    URL.revokeObjectURL(href);
+    if (blob) saveDownload(blob, `thought-pins-vault-${new Date().toISOString().slice(0, 10)}.zip`);
   };
 
   const doDelete = async () => {
@@ -257,7 +249,6 @@ export function AccountView({ token, me, run, logout, localMode, legalVersion, l
                 <SecondaryButton onClick={downloadVault}><Download size={16} /> Obsidian Vault</SecondaryButton>
               </div>
               <VaultTransferPanel token={token} />
-              {exported && <pre className="export-box" tabIndex={0} aria-label="Exported account data">{JSON.stringify(exported, null, 2)}</pre>}
             </div>
           </Panel>
         </AccountSection>
@@ -300,10 +291,21 @@ function CheckToggle({ label, checked, onChange }: { label: string; checked: boo
 }
 
 function getWebInstallationId() {
-  let value = localStorage.getItem(WEB_INSTALL_KEY);
+  let value = readLocal(WEB_INSTALL_KEY);
   if (!value) {
     value = `web-${crypto.randomUUID()}`;
-    localStorage.setItem(WEB_INSTALL_KEY, value);
+    writeLocal(WEB_INSTALL_KEY, value);
   }
   return value;
+}
+
+function saveDownload(blob: Blob, filename: string) {
+  const href = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = href;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(href);
 }

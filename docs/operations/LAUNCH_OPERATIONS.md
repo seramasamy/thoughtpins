@@ -48,7 +48,7 @@ successful rollback.
 
 ### The part that is not just code
 
-**A rollback across a migration is not a redeploy.** Every one of the 26
+**A rollback across a migration is not a redeploy.** Every one of the
 Alembic revisions defines a real `downgrade()` — none is a stub — but the
 PostgreSQL-only branches inside them (`DROP POLICY`, `DISABLE ROW LEVEL
 SECURITY`, `GRANT`) have **never been executed**: CI runs downgrades against
@@ -87,15 +87,19 @@ the App Store". Set `IOS_STORE_URL` once the App Store listing exists.
 
 **Today: nothing alerts a human.** Every monitoring artifact is either a probe
 an orchestrator polls, an endpoint nothing polls, or a manual runbook step.
-There is no uptime vendor, no Prometheus, no PagerDuty. Sentry is supported and
-off.
+There is no uptime vendor, no Prometheus, no PagerDuty. Sentry is on: production
+refuses to start without `SENTRY_DSN`.
 
 ### Fixed in this pass
 
 - **The container health check pointed at `/health`**, which returns `"ok"` with
   the database down, Redis down and no worker alive. Railway and Fly would have
   kept a dead container in rotation, green. Both now point at `/ready`, which
-  actually checks dependencies and 503s.
+  actually checks dependencies and 503s. (Since v1.1.0 Railway checks
+  `/ready/api`, the database and Redis only. Railway runs its check only while a
+  deploy goes live, and a stopped worker or a suspended vector store had been
+  failing every API deploy, including the one shipping the fix. `/ready` stays
+  the full verdict for monitors and the deploy script.)
 - **The worker never initialised Sentry.** It never called `setup_logging()`, so
   the one process whose failures nobody sees was the only one not reporting
   them. It does now — set `SENTRY_DSN` and both processes report.
@@ -124,7 +128,8 @@ off.
    API stays green, requests succeed, and entries never finish processing.
    Point a monitor at `/v1/metrics` and alert when
    `thoughtpins_worker_up` is `0` for more than ten minutes.
-   `/v1/metrics` is authenticated, so this needs a long-lived token — if that is
+   `/v1/metrics` is for the operator (an admin account or the API key), so this
+   needs a long-lived credential — if that is
    awkward, alert on `/ready` returning 503 instead, which covers the same
    failure more bluntly.
 
@@ -151,6 +156,11 @@ measured and inferred where it says inferred.
 
 ### What does not exist
 
+**Update, December 2026:** Railway's Postgres backups need a Pro workspace, and
+production runs without one, so the hosted database has no backups.
+`LONG_TERM_OPERATION.md` and the public pages say so. The steps below apply once
+the workspace is on Pro.
+
 **There is no scheduled backup of the production database, in this repository.**
 Railway's managed Postgres offers backups, but nothing in the repo configures,
 verifies or even mentions them. Whether production data is recoverable today
@@ -162,7 +172,7 @@ depends on a dashboard setting nobody has written down.
    Backups. Record in this file: the plan, whether backups are on, the retention
    window, and the date you checked. Five lines.
 2. **If they are off, turn them on.** This is the single highest-value
-   operational action available and it is a toggle.
+   operational action available and, on a Pro workspace, it is a toggle.
 3. **Rehearse one restore.** Restore the newest backup into a scratch database,
    point a local API at it, and confirm the review account's entries are there.
    Record the wall-clock time here. An untested backup is not a backup.

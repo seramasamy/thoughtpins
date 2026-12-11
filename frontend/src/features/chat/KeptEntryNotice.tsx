@@ -25,7 +25,7 @@ export function KeptEntryNotice({ count, onDismiss }: Props) {
           ? "The message you replaced had already saved a journal entry. It is still in your journal."
           : `The messages you replaced had already saved ${count} journal entries. They are still in your journal.`}
       </p>
-      <button type="button" className="button-quiet" onClick={onDismiss}>
+      <button type="button" className="quiet-button" onClick={onDismiss}>
         Got it
       </button>
     </div>

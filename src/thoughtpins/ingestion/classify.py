@@ -200,8 +200,7 @@ def _classify_semantic_intent(text: str, text_lower: str) -> dict | None:
         if _looks_like_memory_or_life_update(text_lower) and not direct_question:
             return {"type": "mixed", "intent": "life update plus question", "confidence": 0.72}
         return {"type": "query", "intent": "question or search request", "confidence": 0.84}
-    report_words = ("report", "digest", "summary", "weekly", "monthly", "chart", "graph")
-    if any(word in text_lower for word in report_words) and len(text) < 100:
+    if len(text) < 100 and _looks_like_report_request(text_lower):
         return {"type": "report_request", "intent": "report or summary request", "confidence": 0.9}
     correction_starters = ("actually", "correction", "i meant", "that's wrong", "change that")
     if text_lower.startswith(correction_starters):
@@ -211,6 +210,35 @@ def _classify_semantic_intent(text: str, text_lower: str) -> dict | None:
     if _looks_like_memory_or_life_update(text_lower):
         return {"type": "journal_entry", "intent": "first-person life update", "confidence": 0.86}
     return None
+
+
+_REPORT_WORD = re.compile(r"\b(?:report|reports|digest|summary|weekly|monthly|chart|graph)\b")
+_REPORT_REQUEST_STARTS = (
+    "show",
+    "give",
+    "send",
+    "make",
+    "build",
+    "run",
+    "get",
+    "produce",
+    "can you",
+    "could you",
+    "please",
+    "my ",
+)
+
+
+def _looks_like_report_request(text_lower: str) -> bool:
+    """A request for a report, not a note that happens to contain a report word.
+
+    Whole words only ("photograph" is not "graph"), and only in a request shape:
+    a request verb, a question, or a bare phrase such as "weekly report".
+    "Monthly budget meeting went well." is a note.
+    """
+    if not _REPORT_WORD.search(text_lower):
+        return False
+    return text_lower.endswith("?") or text_lower.startswith(_REPORT_REQUEST_STARTS) or len(text_lower.split()) <= 3
 
 
 def _classify_ambiguous_thought(text: str, text_lower: str) -> dict | None:

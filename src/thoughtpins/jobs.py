@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -19,6 +20,7 @@ from thoughtpins.memory.entry_vectors import schedule_entry_vector_index
 from thoughtpins.store import get_session
 from thoughtpins.tenancy import tenant_context
 from thoughtpins.usage import UsageBudgetExceeded
+from thoughtpins.users import lock_active_user_for_write
 
 _executor = ThreadPoolExecutor(max_workers=max(1, config.INGESTION_WORKER_THREADS))
 _DISPATCHABLE_STATUSES = ("pending", "retry")
@@ -57,6 +59,9 @@ def create_ingestion_job(
     metadata: dict[str, Any] | None = None,
     dedup_key: str | None = None,
 ) -> IngestionJob:
+    # The account lock every other writer takes: a deletion in progress either
+    # waits for this row or refuses it, and never leaves journal text behind.
+    lock_active_user_for_write(session, user_id)
     job = IngestionJob(
         user_id=user_id,
         raw_text=text,
@@ -90,6 +95,7 @@ def get_or_create_ingestion_job(
         )
         if existing:
             return existing, False
+    lock_active_user_for_write(session, user_id)
     job = IngestionJob(
         user_id=user_id,
         raw_text=text,
@@ -242,7 +248,9 @@ def worker_health() -> dict[str, Any]:
                 "queue": config.CELERY_QUEUE_NAME,
                 "queue_depth": queue_depth,
             }
-        age = max(0, int(_utcnow().timestamp()) - int(float(heartbeat)))
+        # Epoch seconds on both sides. A naive UTC datetime's timestamp() is read
+        # as local time, so the age was only right while the container ran in UTC.
+        age = max(0, int(time.time()) - int(float(heartbeat)))
         if age > config.WORKER_HEARTBEAT_TTL_SECONDS:
             return {
                 "status": "error",
@@ -278,6 +286,7 @@ def recover_pending_jobs() -> int:
     recovered = 0
     now = _utcnow()
     stale_before = now - timedelta(minutes=max(1, config.INGESTION_STALE_AFTER_MINUTES))
+    budget_month = _budget_month()
 
     users_session = get_session()
     try:
@@ -307,6 +316,9 @@ def recover_pending_jobs() -> int:
                 )
                 jobs_to_dispatch: list[str] = []
                 for job in jobs:
+                    if job.status == "retry" and (job.metadata_json or {}).get("budget_blocked") == budget_month:
+                        # Parked by a spend cap: it cannot run before the month resets.
+                        continue
                     if job.status == "running" and job.started_at_utc and job.started_at_utc > stale_before:
                         continue
                     if job.status == "running":
@@ -347,9 +359,40 @@ def recover_pending_jobs() -> int:
     return recovered
 
 
+def _budget_month() -> str:
+    # Spend budgets reset on the UTC month boundary.
+    return _utcnow().strftime("%Y-%m")
+
+
+def _failure_message(exc: Exception) -> str:
+    # People see the job's error. An exception's own text can quote SQL, an
+    # internal host or the model provider, so it stays in the (redacted) logs.
+    return f"Processing failed ({type(exc).__name__})."
+
+
+def _park_for_budget(job: IngestionJob, message: str) -> None:
+    """Park a job a spend cap stopped, without committing.
+
+    A cap is a temporary, time-based condition, not a bad job. The attempt this
+    run used is given back and the relay leaves the job alone for the rest of
+    the month, so its entry resumes on its own once the budget resets.
+    """
+    metadata = dict(job.metadata_json or {})
+    metadata["attempts"] = max(0, int(metadata.get("attempts", 0)) - 1)
+    metadata["budget_blocked"] = _budget_month()
+    metadata["last_error"] = message
+    job.status = "retry"
+    job.error = message
+    job.metadata_json = metadata
+    job.finished_at_utc = _utcnow()
+
+
 def _record_result(job: IngestionJob, result: dict[str, Any], attempts: int) -> None:
     """Map what processing returned onto the job, without committing."""
     job.entry_id = result.get("entry_id") or None
+    if result.get("budget_blocked"):
+        _park_for_budget(job, str(result.get("error") or ""))
+        return
     job.error = result.get("error")
     job.finished_at_utc = _utcnow()
     if result.get("type") != "queued":
@@ -402,6 +445,7 @@ def run_ingestion_job(job_id: str, tenant_user_id: str | None = None) -> None:
             metadata = dict(job.metadata_json or {})
             attempts = int(metadata.get("attempts", 0)) + 1
             metadata["attempts"] = attempts
+            metadata.pop("budget_blocked", None)
             job.metadata_json = metadata
             session.commit()
 
@@ -423,12 +467,17 @@ def run_ingestion_job(job_id: str, tenant_user_id: str | None = None) -> None:
                     job.raw_text,
                     user_id=job.user_id,
                     source=job.source,
+                    # A note saved from Chat keeps its conversation and message, as
+                    # the synchronous save does, so edits and undo can find it.
+                    telegram_message_id=str(metadata.get("message_id") or ""),
+                    telegram_chat_id=str(metadata.get("conversation_key") or ""),
                     author_user_id=job.user_id,
                     occurred_at_utc=_job_datetime(metadata.get("occurred_at_utc")),
                     force_journal=metadata.get("force_journal") is True,
                     dedup_key=str(metadata.get("dedup_key") or ""),
                     user_importance=metadata.get("user_importance"),
                     resume_entry_id=job.entry_id or "",
+                    take_over_stale=metadata.get("last_recovery_reason") == "stale_worker_claim",
                 )
             _record_result(job, result, attempts)
             owner_id, enriched_entry_id = job.user_id, job.entry_id
@@ -438,9 +487,8 @@ def run_ingestion_job(job_id: str, tenant_user_id: str | None = None) -> None:
                 # rows, and drops any memory deleted before it writes.
                 schedule_entry_vector_index(owner_id, enriched_entry_id)
     except UsageBudgetExceeded as e:
-        # A spend cap is a temporary, time-based condition, not a bad job. Park it
-        # as retryable without consuming an attempt so the entry resumes on its
-        # own once the monthly budget resets, instead of being dead-lettered.
+        # Raised before an entry existed (or outside extraction); the entry path
+        # reports the same condition as a result instead.
         logger.info("Ingestion job {} paused by usage budget", job_id)
         session.rollback()
         with tenant_context(tenant_user_id):
@@ -449,13 +497,7 @@ def run_ingestion_job(job_id: str, tenant_user_id: str | None = None) -> None:
                 blocked_job_query = blocked_job_query.filter(IngestionJob.user_id == tenant_user_id)
             job = blocked_job_query.first()
         if job:
-            metadata = dict(job.metadata_json or {})
-            metadata["budget_blocked"] = True
-            metadata["last_error"] = str(e)[:1000]
-            job.status = "retry"
-            job.error = str(e)[:1000]
-            job.metadata_json = metadata
-            job.finished_at_utc = _utcnow()
+            _park_for_budget(job, str(e))
             session.commit()
     except Exception as e:
         logger.exception("Ingestion job {} failed", job_id)
@@ -466,13 +508,14 @@ def run_ingestion_job(job_id: str, tenant_user_id: str | None = None) -> None:
                 failed_job_query = failed_job_query.filter(IngestionJob.user_id == tenant_user_id)
             job = failed_job_query.first()
         if job:
+            message = _failure_message(e)
             metadata = dict(job.metadata_json or {})
             attempts = int(metadata.get("attempts", 0))
-            metadata["last_error"] = str(e)[:1000]
+            metadata["last_error"] = message
             metadata.pop("budget_blocked", None)
             if attempts < config.INGESTION_MAX_RETRIES:
                 job.status = "retry"
-                job.error = str(e)[:1000]
+                job.error = message
                 job.metadata_json = metadata
                 job.finished_at_utc = _utcnow()
                 session.commit()
@@ -483,9 +526,9 @@ def run_ingestion_job(job_id: str, tenant_user_id: str | None = None) -> None:
                 return
 
             metadata["dead_letter_at_utc"] = _utcnow().isoformat()
-            metadata["dead_letter_reason"] = str(e)[:1000]
+            metadata["dead_letter_reason"] = message
             job.status = "dead_letter"
-            job.error = str(e)[:1000]
+            job.error = message
             job.metadata_json = metadata
             job.finished_at_utc = _utcnow()
             session.commit()

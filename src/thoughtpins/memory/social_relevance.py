@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Any, Mapping
 
+from thoughtpins.memory.query_terms import fold_for_matching
 from thoughtpins.memory.search_types import SearchResult
 
 FACET_PEOPLE = "people"
@@ -199,7 +200,9 @@ def _candidate_facets(
         facets.add(FACET_PEOPLE)
     if attributed_to or memory_type == "quote" or _first_text(metadata, "quote", "statement"):
         facets.add(FACET_STATEMENT)
-    if place or any(term in result.predicate.lower() for term in ("at", "located", "visited")):
+    # Whole words of the label: as a substring, "at" made "father_of" and
+    # "dating" place evidence.
+    if place or {"at", "located", "visited"} & set(re.split(r"[^a-z0-9]+", result.predicate.lower())):
         facets.add(FACET_PLACE)
     if result.local_date or _first_text(metadata, "relative_date", "temporal_expression"):
         facets.add(FACET_TIME)
@@ -351,7 +354,7 @@ def _dedupe(values: list[str]) -> list[str]:
 
 
 def _tokens(value: str) -> set[str]:
-    return set(_TOKEN_RE.findall(value.lower()))
+    return set(_TOKEN_RE.findall(fold_for_matching(value)))
 
 
 def _clamp(value: float) -> float:

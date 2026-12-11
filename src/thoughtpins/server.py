@@ -11,6 +11,7 @@ from __future__ import annotations
 import sys
 import threading
 import time
+from collections.abc import Callable
 
 import uvicorn
 from loguru import logger
@@ -20,7 +21,11 @@ from thoughtpins.branding import print_banner
 from thoughtpins.config import config
 from thoughtpins.logging_config import setup_logging
 from thoughtpins.startup_recovery import recover_orphaned_entries as _recover_orphaned_entries
-from thoughtpins.store import init_db
+from thoughtpins.store import get_engine, init_db
+
+# Railway restarts a crashed service only ten times, in quick succession. After a
+# platform restart the database can take longer than that to accept connections.
+DATABASE_WAIT_SECONDS = 300.0
 
 
 def _file_backups_enabled() -> bool:
@@ -70,6 +75,31 @@ def _daily_backup() -> None:
     logger.info("Backup created: {} ({:.1f} MB)", info.path.name, size_mb)
 
 
+def wait_for_database(
+    timeout: float = DATABASE_WAIT_SECONDS,
+    *,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> None:
+    """Wait for the database to accept connections instead of exiting at once."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    deadline = clock() + timeout
+    delay = 1.0
+    while True:
+        try:
+            with get_engine().connect() as connection:
+                connection.execute(text("SELECT 1"))
+            return
+        except OperationalError as exc:
+            if clock() + delay > deadline:
+                raise
+            logger.warning("Database not reachable yet ({}); retrying in {:.0f}s", type(exc).__name__, delay)
+            sleep(delay)
+            delay = min(delay * 2, 30.0)
+
+
 def run_api(host: str = "127.0.0.1", port: int = 8420) -> None:
     """Start the FastAPI server via uvicorn."""
     logger.info("Starting FastAPI on {}:{}", host, port)
@@ -113,6 +143,7 @@ def main() -> None:
 
     logger.info("Initializing database")
     init_db()
+    wait_for_database()
 
     from thoughtpins.users import get_or_create_default_user
 

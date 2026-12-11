@@ -54,6 +54,17 @@
   }
 }
 
+/* Deletion is permanent, so the button asks first, in its own place. */
+.entry-delete-confirm {
+  align-items: center;
+}
+
+@media (pointer: coarse) {
+  .entry-delete-confirm .quiet-button {
+    min-height: 44px;
+  }
+}
+
 .pager {
   justify-content: center;
   gap: 20px;

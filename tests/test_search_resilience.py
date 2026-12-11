@@ -187,6 +187,66 @@ def test_provider_failure_warning_does_not_include_source_text(owned_session, mo
 # ---------------------------------------------------------------- determinism
 
 
+def test_capped_entity_and_relationship_scans_are_ordered(isolated_db):
+    """Past its cap, an unordered LIMIT lets the database choose which entities
+    and relationships a search walks, so the same query could differ run to run."""
+    from datetime import date
+
+    from sqlalchemy import event
+
+    from thoughtpins.db import Entity, Memory, RawEntry, Relationship
+    from thoughtpins.memory.search_support import _graph_memory_expansion
+    from thoughtpins.store import get_engine, get_session
+    from thoughtpins.users import get_or_create_user_for_telegram
+
+    session = get_session()
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement, *_args) -> None:
+        statements.append(" ".join(statement.split()))
+
+    try:
+        user = get_or_create_user_for_telegram("ordered-caps", session=session)
+        priya = Entity(user_id=user.id, type="person", canonical_name="Priya")
+        ben = Entity(user_id=user.id, type="person", canonical_name="Ben")
+        entry = RawEntry(
+            user_id=user.id, raw_text="Priya and Ben", content_hash="ordered-caps", local_date=date(2026, 12, 1)
+        )
+        session.add_all([priya, ben, entry])
+        session.flush()
+        session.add_all(
+            [
+                Relationship(
+                    user_id=user.id,
+                    source_entity_id=priya.id,
+                    target_entity_id=ben.id,
+                    relation_type="friend_of",
+                    raw_entry_id=entry.id,
+                ),
+                Memory(
+                    user_id=user.id, raw_entry_id=entry.id, memory_type="event", text="Ben", subject_entity_id=ben.id
+                ),
+            ]
+        )
+        session.commit()
+
+        event.listen(get_engine(), "before_cursor_execute", record)
+        try:
+            hits = _graph_memory_expansion(
+                session, "what about Priya", user_id=user.id, include_private=False, limit=10
+            )
+        finally:
+            event.remove(get_engine(), "before_cursor_execute", record)
+    finally:
+        session.close()
+
+    assert hits, "the walk from Priya should reach the memory about Ben"
+    entity_scans = [statement for statement in statements if "FROM entities" in statement and "LIMIT" in statement]
+    edge_scans = [statement for statement in statements if "FROM relationships" in statement and "LIMIT" in statement]
+    assert entity_scans and edge_scans
+    assert all("ORDER BY" in statement for statement in entity_scans + edge_scans)
+
+
 def test_a_candidate_key_is_stable_within_a_process():
     assert _stable_key("graph", "Maya mentioned the festival") == _stable_key("graph", "Maya mentioned the festival")
 

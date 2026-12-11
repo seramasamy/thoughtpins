@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import date
+from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import func, select, union
 from sqlalchemy.orm import selectinload
 
 from thoughtpins.chat.message_memory import is_chat_memory_entry
@@ -14,6 +15,7 @@ from thoughtpins.db import (
     ActionItem,
     DocumentSource,
     Entity,
+    EntityMention,
     Event,
     EventParticipant,
     Expense,
@@ -22,7 +24,6 @@ from thoughtpins.db import (
     Relationship,
 )
 from thoughtpins.memory.context_scope import scope_user
-from thoughtpins.memory.entity_stats import entity_reference_counts
 
 
 def _full_section_builders():
@@ -78,10 +79,11 @@ def build_full_context_lines_within(
 def build_navigation_context_lines(session, *, include_private: bool, user_id: str | None) -> list[str]:
     """Render a compact index whose counts obey the same privacy scope as details."""
 
-    entities = _navigation_entities(session, include_private, user_id)
+    reference_counts = _entity_reference_counts_by_id(session, include_private, user_id)
+    entities = _navigation_entities(session, reference_counts, include_private, user_id)
     sections = (
         _navigation_overview_lines(session, entities, include_private, user_id),
-        _navigation_entity_lines(session, entities, include_private, user_id),
+        _navigation_entity_lines(entities, reference_counts),
         _navigation_document_lines(session, include_private, user_id),
         _navigation_event_lines(session, include_private, user_id),
         _navigation_relationship_lines(session, include_private, user_id),
@@ -345,15 +347,62 @@ def _full_raw_entry_lines(session, include_private: bool, user_id: str | None) -
     return _section(heading, body)
 
 
-def _navigation_entities(session, include_private: bool, user_id: str | None) -> list[Entity]:
+# Each kind of reference that entity_stats.entity_reference_counts tallies: the
+# model, the columns that can name the entity, and the column naming the entry.
+_ENTITY_REFERENCES: tuple[tuple[str, Any, tuple[Any, ...], Any], ...] = (
+    ("memories", Memory, (Memory.subject_entity_id, Memory.object_entity_id), Memory.raw_entry_id),
+    ("links", Relationship, (Relationship.source_entity_id, Relationship.target_entity_id), Relationship.raw_entry_id),
+    ("mentions", EntityMention, (EntityMention.entity_id,), EntityMention.raw_entry_id),
+    ("place_events", Event, (Event.place_entity_id,), Event.source_raw_entry_id),
+    ("participations", EventParticipant, (EventParticipant.entity_id,), Event.source_raw_entry_id),
+    ("actions", ActionItem, (ActionItem.owner_entity_id,), ActionItem.raw_entry_id),
+    ("expenses", Expense, (Expense.merchant_or_place_entity_id,), Expense.raw_entry_id),
+)
+
+
+def _entity_reference_counts_by_id(session, include_private: bool, user_id: str | None) -> dict[str, Counter[str]]:
+    """Every entity's reference counts, one grouped query per kind of reference.
+
+    The same numbers entity_reference_counts gives one entity at a time. That
+    costs seven queries per entity, and the map asked twice for every person and
+    place, so a journal with a few hundred entities ran thousands of queries
+    each time context was built.
+    """
+    counts: dict[str, Counter[str]] = {}
+    for name, model, entity_columns, raw_entry_column in _ENTITY_REFERENCES:
+        statements = []
+        for entity_column in entity_columns:
+            # Scoped as entity_reference_counts was called: to "" without a user.
+            statement = select(model.id.label("row_id"), entity_column.label("entity_id")).where(
+                model.user_id == (user_id or "")
+            )
+            if model is EventParticipant:
+                statement = statement.join(Event, EventParticipant.event_id == Event.id)
+            if not include_private:
+                statement = statement.join(RawEntry, raw_entry_column == RawEntry.id).where(
+                    RawEntry.is_private.is_(False)
+                )
+            statements.append(statement)
+        # UNION, not UNION ALL: a memory naming an entity as both subject and
+        # object is one reference, as it is in the per-entity count.
+        references = (union(*statements) if len(statements) > 1 else statements[0]).subquery()
+        rows = session.query(references.c.entity_id, func.count()).group_by(references.c.entity_id).all()
+        for entity_id, total in rows:
+            if entity_id:
+                counts.setdefault(entity_id, Counter())[name] = total
+    return counts
+
+
+def _navigation_entities(
+    session,
+    reference_counts: dict[str, Counter[str]],
+    include_private: bool,
+    user_id: str | None,
+) -> list[Entity]:
     entities = scope_user(session.query(Entity), Entity, user_id).order_by(Entity.type, Entity.canonical_name).all()
     if include_private:
         return entities
-    return [
-        entity
-        for entity in entities
-        if entity_reference_counts(session, entity.id, user_id or "", include_private=False)["total"] > 0
-    ]
+    return [entity for entity in entities if sum(reference_counts.get(entity.id, Counter()).values()) > 0]
 
 
 def _count_query(session, model, id_column, include_private: bool, user_id: str | None):
@@ -390,12 +439,7 @@ def _navigation_overview_lines(
     ]
 
 
-def _navigation_entity_lines(
-    session,
-    entities: list[Entity],
-    include_private: bool,
-    user_id: str | None,
-) -> list[str]:
+def _navigation_entity_lines(entities: list[Entity], reference_counts: dict[str, Counter[str]]) -> list[str]:
     people = [entity for entity in entities if entity.type == "person"]
     places = [entity for entity in entities if entity.type == "place"]
     others = [entity for entity in entities if entity.type not in {"person", "place"}]
@@ -404,13 +448,13 @@ def _navigation_entity_lines(
         attributes = person.attributes_json or []
         key_attributes = [f"{attribute.get('key', '?')}={attribute.get('value', '?')}" for attribute in attributes[:3]]
         attribute_text = f"  [{'; '.join(key_attributes)}]" if key_attributes else ""
-        counts = entity_reference_counts(session, person.id, user_id or "", include_private=include_private)
+        counts = reference_counts.get(person.id, Counter())
         body.append(
             f"- {person.canonical_name}{attribute_text}  (memories: {counts['memories']}, links: {counts['links']})"
         )
     body.append(f"\n### Places ({len(places)})")
     for place in places:
-        counts = entity_reference_counts(session, place.id, user_id or "", include_private=include_private)
+        counts = reference_counts.get(place.id, Counter())
         body.append(f"- {place.canonical_name} (visits: {counts['place_events']})")
     if others:
         body.append(f"\n### Other ({len(others)})")

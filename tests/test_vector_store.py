@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -145,6 +146,58 @@ def test_remote_qdrant_initialization_fails_closed(monkeypatch) -> None:
 
     with pytest.raises(RuntimeError, match="could not be initialized"):
         VectorStore().initialize()
+
+
+def test_a_failed_start_up_fails_fast_until_it_is_retried(monkeypatch) -> None:
+    """An unreachable Qdrant used to cost every search, delete and readiness
+    check its own connection timeout behind the start-up lock."""
+    from thoughtpins.config import config
+    from thoughtpins.memory import vector_store
+
+    attempts: list[str] = []
+
+    class UnreachableQdrantClient:
+        def __init__(self, **_kwargs):
+            attempts.append("connect")
+
+        def get_collection(self, _name):
+            time.sleep(0.2)  # a connection timeout, shortened
+            raise ConnectionError("vectors unreachable")
+
+        def create_collection(self, **_kwargs):
+            raise ConnectionError("vectors unreachable")
+
+        def close(self) -> None:
+            pass
+
+    config_cls = type(config)
+    monkeypatch.setattr("qdrant_client.QdrantClient", UnreachableQdrantClient)
+    for target in (config, config_cls):
+        monkeypatch.setattr(target, "VECTOR_MODE", "qdrant_remote")
+        monkeypatch.setattr(target, "QDRANT_URL", "https://vectors.example.test")
+    monkeypatch.setattr(vector_store.VectorStore, "_init_embedding_model", _stub_embedding_model)
+    vector_store.close_vector_store()
+    try:
+        with pytest.raises(RuntimeError, match="could not be initialized"):
+            vector_store.get_vector_store()
+
+        with pytest.raises(RuntimeError, match="failed recently"):
+            vector_store.get_vector_store()
+            assert attempts == ["connect"]
+
+        real_monotonic = time.monotonic
+        monkeypatch.setattr(time, "monotonic", lambda: real_monotonic() + 61)
+        with pytest.raises(RuntimeError, match="could not be initialized"):
+            vector_store.get_vector_store()
+        assert attempts == ["connect", "connect"], "start-up is tried again after the pause"
+        monkeypatch.setattr(time, "monotonic", real_monotonic)
+
+        vector_store.close_vector_store()
+        with pytest.raises(RuntimeError, match="could not be initialized"):
+            vector_store.get_vector_store()
+        assert len(attempts) == 3, "closing the store clears the remembered failure"
+    finally:
+        vector_store.close_vector_store()
 
 
 def test_qdrant_deletion_cleans_every_owned_dimension_collection() -> None:

@@ -82,7 +82,19 @@ Return ONLY valid JSON. No markdown. No commentary. Be complete but bounded: ext
 EXTRACTION_SYSTEM_PROMPT = EXTRACTION_SYSTEM_PROMPT.format(ontology=ontology_prompt_block())
 
 
-def build_extraction_user_prompt(local_datetime: str, raw_text: str, schema_json: str) -> str:
+_JOURNAL_VOICE_RULE = '- "I", "me", "my" -> user.'
+# A saved article's "I" is whoever wrote it. Read as the user, an author's
+# experiences would become the user's own memories.
+_DOCUMENT_VOICE_RULE = (
+    "- This text is a saved source, not the user's journal entry. "
+    '"I", "me", "my" refer to its author, never to the user.'
+)
+
+
+def build_extraction_user_prompt(
+    local_datetime: str, raw_text: str, schema_json: str, *, document: bool = False
+) -> str:
+    voice_rule = _DOCUMENT_VOICE_RULE if document else _JOURNAL_VOICE_RULE
     return f"""Entry timestamp: {local_datetime}
 
 RAW ENTRY:
@@ -111,7 +123,7 @@ RULES:
 - For statements and rumors: retain the speaker, people discussed, epistemic status, claim status, place, and surrounding event when available.
 - Never infer a motive merely from behavior. Put an explicit recorded reason in motivation; otherwise leave it null.
 - Preserve exact spellings from the entry.
-- "I", "me", "my" -> user.
+{voice_rule}
 - If nothing exists for a field, use [].
 - Be complete but bounded. Exact useful detail is better than a long generic graph."""
 

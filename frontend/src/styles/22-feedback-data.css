@@ -373,17 +373,6 @@ th {
   border-top: 1px solid var(--tp-line);
 }
 
-.export-box {
-  max-height: 420px;
-  overflow: auto;
-  margin: 12px 0 0;
-  padding: 12px;
-  border: 1px solid var(--tp-line);
-  border-radius: var(--radius-card);
-  background: var(--tp-surface-warm);
-  font-size: 12px;
-}
-
 .import-summary {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

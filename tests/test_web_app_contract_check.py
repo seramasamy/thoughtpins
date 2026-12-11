@@ -62,7 +62,7 @@ def test_react_shell_keeps_cross_view_composer() -> None:
 
     assert "handleGlobalCompose" in app
     assert "api.chat(token" in app
-    assert "api.ingest(token, body)" in app
+    assert "api.ingest(token, body, null, messageId)" in app
     assert "onGlobalCompose={handleGlobalCompose}" in app
     assert "global-composer" in shell
     assert "Quick chat or journal composer" in shell

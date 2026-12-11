@@ -280,3 +280,135 @@ def test_telegram_voice_ends_the_lookup_transaction_before_transcribing(monkeypa
     voice._ingest_voice(SimpleNamespace(message=SimpleNamespace(message_id=1, chat_id=2)), b"OggS")
 
     assert events.index("commit") < events.index("ingest")
+
+
+def _image_bytes(size: tuple[int, int], image_format: str) -> bytes:
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", size, "white").save(buffer, format=image_format)
+    return buffer.getvalue()
+
+
+class _RecordingReader:
+    engine = "tesseract"
+
+    def __init__(self) -> None:
+        self.sizes: list[tuple[int, int]] = []
+
+    def readtext(self, path, **kwargs):
+        from PIL import Image
+
+        with Image.open(path) as image:
+            self.sizes.append(image.size)
+        return ["Synthetic note"]
+
+
+def test_photo_ocr_reads_a_downscaled_copy(monkeypatch):
+    """A 25-megapixel photo went to Tesseract at full size, holding a request thread far longer."""
+    reader = _RecordingReader()
+    monkeypatch.setattr(media_extraction, "_get_ocr_reader", lambda: reader)
+
+    result = extract_image_text(_image_bytes((6_000, 300), "PNG"), suffix=".png")
+
+    assert result.text == "Synthetic note"
+    assert reader.sizes == [(4_000, 200)]
+
+
+def test_photo_ocr_reports_busy_when_every_ocr_slot_is_taken(monkeypatch):
+    """Photos share the PDF slots, so uploads cannot keep every request thread on OCR."""
+    import threading
+
+    from thoughtpins.media import pdf as pdf_module
+
+    reader = _RecordingReader()
+    full = threading.BoundedSemaphore(1)
+    full.acquire()
+    monkeypatch.setattr(pdf_module, "_OCR_SLOTS", full)
+    monkeypatch.setattr(media_extraction, "_get_ocr_reader", lambda: reader)
+
+    result = extract_image_text(_image_bytes((40, 20), "PNG"), suffix=".png")
+
+    assert result.error == "ocr_busy"
+    assert reader.sizes == []
+
+
+def test_pillow_decodes_only_the_image_formats_uploads_accept(monkeypatch):
+    reader = _RecordingReader()
+    monkeypatch.setattr(media_extraction, "_get_ocr_reader", lambda: reader)
+
+    accepted = extract_image_text(_image_bytes((40, 20), "JPEG"), suffix=".jpg")
+    refused = extract_image_text(_image_bytes((40, 20), "PPM"), suffix=".jpg")
+
+    assert accepted.error is None
+    assert refused.error == "ocr_failed"
+    assert reader.sizes == [(40, 20)]
+
+
+def test_tesseract_runs_without_the_server_environment(monkeypatch):
+    import subprocess
+
+    from thoughtpins.media.ocr import TesseractReader
+
+    seen: dict[str, dict[str, str]] = {}
+
+    def fake_run(command, **kwargs):
+        seen["env"] = kwargs["env"]
+        return subprocess.CompletedProcess(command, 0, stdout=b"words", stderr=b"")
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://fixture-secret@db/thoughtpins")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    assert TesseractReader("tesseract").readtext("page.png") == ["words"]
+    assert "DATABASE_URL" not in seen["env"]
+    assert seen["env"]["OMP_THREAD_LIMIT"] == "1"
+
+
+def test_hosted_transcription_is_billed_from_the_duration_the_provider_reports(monkeypatch):
+    """Size alone metered a low-bitrate file running for hours as a minute or two."""
+    from thoughtpins import usage
+    from thoughtpins.config import config
+
+    replies = [
+        {"text": "a long recording", "usage": {"type": "duration", "seconds": 600}},
+        {"text": "a verbose reply", "duration": 61.2},
+        {"text": "no duration given"},
+    ]
+    charged: list[float] = []
+
+    class FakeResponse:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.payload
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def post(self, endpoint, **kwargs):
+            return FakeResponse(replies.pop(0))
+
+    monkeypatch.setattr(config, "TRANSCRIPTION_PROVIDER", "hosted")
+    monkeypatch.setattr(config, "TRANSCRIPTION_API_KEY", "private-test-key")
+    monkeypatch.setattr(config, "TRANSCRIPTION_COST_PER_MINUTE_USD", 0.01)
+    monkeypatch.setattr(media_transcription.httpx, "Client", FakeClient)
+    monkeypatch.setattr(usage, "ensure_budget_available", lambda user_id: None)
+    monkeypatch.setattr(usage, "record_llm_usage", lambda **kwargs: charged.append(kwargs["cost_usd_override"]))
+
+    for _ in range(3):
+        assert transcribe_audio(b"x" * 20_000, suffix=".ogg").ok
+
+    assert [round(cost, 4) for cost in charged] == [0.10, 0.02, 0.01]

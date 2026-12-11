@@ -51,6 +51,7 @@ def test_confidential_mode_requires_configured_code(monkeypatch):
     disclosure._disclosure_state.clear()
     disclosure._pending_confirmation.clear()
 
+    _set_config(monkeypatch, config, "PRIVATE_ALLOW_LLM", True)
     _set_config(monkeypatch, config, "CONFIDENTIAL_ACCESS_CODE", "")
     _set_config(monkeypatch, config, "FOUNDER_ACCESS_CODE", "")
     assert disclosure.try_enable("chat-1", "anything") is False

@@ -27,11 +27,11 @@ def create_public_router() -> APIRouter:
             return None
         return resolved if resolved.is_file() else None
 
-    def safe_site_file(path: str | Path) -> Path | None:
-        candidate = site_dir / path
+    def safe_site_file(path: str | Path, *, within: Path = site_dir) -> Path | None:
+        candidate = within / path
         try:
             resolved = candidate.resolve()
-            resolved.relative_to(site_dir)
+            resolved.relative_to(within)
         except ValueError:
             return None
         return resolved if resolved.is_file() else None
@@ -201,7 +201,8 @@ def create_public_router() -> APIRouter:
 
     @page_route("/assets/{path:path}")
     def site_asset(path: str):
-        file_path = safe_site_file(Path("assets") / path)
+        # Confined to assets/, not the whole site: /assets/../README.md was served.
+        file_path = safe_site_file(path, within=site_dir / "assets")
         if file_path is None:
             raise HTTPException(status_code=404, detail="Public asset not found")
         return _file_response(file_path, cache_control="public, max-age=86400")

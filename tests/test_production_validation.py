@@ -121,3 +121,20 @@ def test_apple_native_only_and_runtime_services_id_are_supported():
             "APPLE_OAUTH_WEB_CLIENT_ID": "unlisted-web-client",
         },
     ) == ["Apple web client ID must be included in APPLE_OAUTH_CLIENT_IDS."]
+
+
+def test_production_refuses_the_example_files_placeholder_secrets(monkeypatch) -> None:
+    """The example values are public and long enough to pass the length check."""
+    from thoughtpins.config import Config
+
+    monkeypatch.setattr(Config, "ENVIRONMENT", "production")
+    monkeypatch.setattr(Config, "API_KEY", "replace-with-long-random-bootstrap-key-32chars-minimum")
+    monkeypatch.setattr(Config, "JWT_SECRET", "change-me-for-local-compose-jwt-secret-32chars")
+
+    problems = Config.validate_startup()
+
+    assert "API_KEY is still the placeholder from the example file." in problems
+    assert "JWT_SECRET is still the placeholder from the example file." in problems
+    monkeypatch.setattr(Config, "API_KEY", "k" * 40)
+    monkeypatch.setattr(Config, "JWT_SECRET", "s" * 40)
+    assert not any("placeholder" in problem for problem in Config.validate_startup())

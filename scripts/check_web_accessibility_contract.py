@@ -107,7 +107,8 @@ def _check_static_icon_button_labels(static_app: str, failures: list[str]) -> No
 
 def _check_live_regions(ui: str, shell: str, chat: str, static_app: str, failures: list[str]) -> None:
     required_pairs = (
-        ("React notices", ui, 'role="status"'),
+        # Failures are announced at once; routine notices wait their turn.
+        ("React notices", ui, 'role={notice.tone === "ok" ? "status" : "alert"}'),
         ("React maintenance banner", shell, 'role="status"'),
         ("React chat thread", chat, 'aria-live="polite"'),
         ("static notice", static_app, 'class="notice ${escapeHtml(state.notice.tone)}" role="status"'),

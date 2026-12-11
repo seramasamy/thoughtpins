@@ -32,10 +32,15 @@ async def cmd_today(update, context) -> None:
     """Show today's journal summary."""
     session = get_session()
     try:
+        from thoughtpins.bot.disclosure import is_disclosure_mode
+
         user_id = telegram_user_id(update, session)
         today = local_today()
         store = MemoryStore(session, user_id=user_id)
         entries = store.get_entries_by_date(today)
+        if not is_disclosure_mode(str(update.message.chat_id)):
+            # Private entries stay out of standard mode, as in /recent and /search.
+            entries = [entry for entry in entries if not entry.is_private]
 
         if not entries:
             await update.message.reply_text(f"No entries for {today.isoformat()}.")

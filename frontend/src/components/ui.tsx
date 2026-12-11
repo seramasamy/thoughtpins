@@ -66,8 +66,9 @@ export function NoticeBanner({ notice, clear }: { notice: Notice; clear: () => v
     };
   }, [notice]);
 
+  // A failure is announced at once; a confirmation waits for a pause.
   return (
-    <div className={`notice ${notice.tone}${dismissing ? " is-dismissing" : ""}`} role="status">
+    <div className={`notice ${notice.tone}${dismissing ? " is-dismissing" : ""}`} role={notice.tone === "ok" ? "status" : "alert"}>
       <Icon size={18} />
       <span>{notice.text}</span>
       {notice.requestId && <small className="notice-reference">Reference {notice.requestId}</small>}

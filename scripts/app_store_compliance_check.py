@@ -24,6 +24,8 @@ from scripts.route_contracts import RouteDiscoveryError, discover_api_routes  # 
 from thoughtpins.config import config  # noqa: E402
 
 POLICY_SOURCE_MAX_AGE_DAYS = 120
+# Fatal only when preparing a store submission; see check_store_submission_packet.py.
+REQUIRE_FRESH_REVIEW_FLAG = "--require-fresh-policy-review"
 PUBLIC_UI_FOUNDER_COPY_MARKERS = (
     "Founder Telegram Test",
     "Founder mode",
@@ -55,14 +57,18 @@ def _contains(path: Path, needle: str) -> bool:
     return path.is_file() and needle in path.read_text(encoding="utf-8", errors="ignore")
 
 
-def run_checks() -> tuple[list[str], list[str]]:
+def run_checks(*, require_fresh_review: bool = False) -> tuple[list[str], list[str]]:
     failures: list[str] = []
     warnings: list[str] = []
     paths = _store_surface_paths()
     _check_required_files(paths, failures)
     if config.APP_NAME != "Thought Pins":
         failures.append("APP_NAME should be 'Thought Pins'.")
-    _check_data_inventory(ROOT / "deploy" / "store" / "data-safety-inventory.json", failures)
+    _check_data_inventory(
+        ROOT / "deploy" / "store" / "data-safety-inventory.json",
+        failures,
+        stale=failures if require_fresh_review else warnings,
+    )
     _check_public_routes(failures)
     _check_maintenance_contract(paths, failures)
     _check_oauth_parity(warnings, failures)
@@ -191,7 +197,7 @@ def _check_public_ui_no_founder_copy(paths: list[Path], failures: list[str]) -> 
                 failures.append(f"{path.relative_to(ROOT)} exposes founder/test-only copy in public UI: {marker!r}")
 
 
-def _check_data_inventory(path: Path, failures: list[str]) -> None:
+def _check_data_inventory(path: Path, failures: list[str], *, stale: list[str] | None = None) -> None:
     if not path.is_file():
         failures.append("Store data-safety inventory is missing: deploy/store/data-safety-inventory.json")
         return
@@ -234,7 +240,12 @@ def _check_data_inventory(path: Path, failures: list[str]) -> None:
         if required not in category_names:
             failures.append(f"Store data-safety inventory missing category: {required}")
 
-    _check_policy_date("Store data-safety inventory last_reviewed", inventory.get("last_reviewed"), failures)
+    _check_policy_date(
+        "Store data-safety inventory last_reviewed",
+        inventory.get("last_reviewed"),
+        failures,
+        stale=failures if stale is None else stale,
+    )
 
     references = inventory.get("official_references", {})
     for key in REQUIRED_OFFICIAL_REFERENCES:
@@ -243,8 +254,11 @@ def _check_data_inventory(path: Path, failures: list[str]) -> None:
             failures.append(f"Store data-safety inventory missing official reference: {key}")
 
 
-def _check_policy_date(label: str, value: object, failures: list[str], *, today: date | None = None) -> None:
+def _check_policy_date(
+    label: str, value: object, failures: list[str], *, today: date | None = None, stale: list[str] | None = None
+) -> None:
     today = today or date.today()
+    stale = failures if stale is None else stale
     if not isinstance(value, str) or not value.strip():
         failures.append(f"{label} must be an ISO date")
         return
@@ -258,11 +272,12 @@ def _check_policy_date(label: str, value: object, failures: list[str], *, today:
         return
     age_days = (today - checked_on).days
     if age_days > POLICY_SOURCE_MAX_AGE_DAYS:
-        failures.append(f"{label} is stale ({age_days} days old); refresh official Apple/Google policy review")
+        stale.append(f"{label} is stale ({age_days} days old); refresh official Apple/Google policy review")
 
 
-def main() -> int:
-    failures, warnings = run_checks()
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    failures, warnings = run_checks(require_fresh_review=REQUIRE_FRESH_REVIEW_FLAG in args)
     for warning in warnings:
         print(f"WARN: {warning}")
     for failure in failures:

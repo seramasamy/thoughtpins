@@ -70,8 +70,8 @@ def test_failed_edit_keeps_old_history_even_if_an_action_committed(isolated_db, 
         ),
     )
 
-    def interrupted_reply(text, *, session, chat_id, **kwargs):
-        assert engine.CONVERSATION_CACHE[chat_id] == []
+    def interrupted_reply(text, *, session, chat_id, history, **kwargs):
+        assert history == []  # the edited branch is not part of the prompt
         session.commit()  # An ingestion side effect can finish before the reply.
         raise RuntimeError("fictional interrupted provider")
 

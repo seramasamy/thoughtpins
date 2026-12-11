@@ -9,6 +9,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from loguru import logger
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from thoughtpins.config import config
@@ -24,6 +25,7 @@ from thoughtpins.ingestion.storage import store_extraction
 from thoughtpins.ingestion.vault_export import maybe_export_vault as _maybe_export_vault
 from thoughtpins.llm import ExtractionResult
 from thoughtpins.memory.salience_store import update_salience_for_entry
+from thoughtpins.usage import UsageBudgetExceeded
 from thoughtpins.users import lock_active_user_for_write
 from thoughtpins.utils import hash_text
 
@@ -47,6 +49,10 @@ class IngestionOptions:
     # The entry an earlier attempt already saved. A retry resumes processing on
     # it instead of meeting it as a duplicate and reporting success.
     resume_entry_id: str = ""
+    # Set only on the retry the job relay queues for a job whose worker stopped
+    # mid-way. It may take over an entry left "processing" past the stale
+    # window; any other delivery of the same text still meets it as a duplicate.
+    take_over_stale: bool = False
 
 
 # A saved entry whose processing did not finish: a provider outage queued it,
@@ -94,9 +100,14 @@ class MessageIngestor:
     def run(self) -> dict[str, Any]:
         earlier = self._earlier_entry()
         if earlier is not None:
-            if earlier.processed_status not in RESUMABLE_STATUSES or not self._claim(earlier):
+            resumable = (*RESUMABLE_STATUSES, "processing") if self.options.take_over_stale else RESUMABLE_STATUSES
+            if earlier.processed_status not in resumable or not self._claim(earlier):
                 return self._duplicate_response(earlier)
             raw_entry = earlier
+            # A resumed private entry meets the same gate as a new one.
+            private = self._private_response(raw_entry)
+            if private is not None:
+                return private
         elif self.options.resume_entry_id:
             # The entry this job saved was deleted; do not store it again.
             return {"type": "skipped", "entry_id": None, "message": "The entry was deleted before processing finished."}
@@ -126,13 +137,24 @@ class MessageIngestor:
 
     def _claim(self, entry: RawEntry) -> bool:
         """Take an unfinished entry for processing; False if another delivery has it."""
+        # An entry still "processing" past the stale window was left by a worker
+        # that was killed mid-way. The job relay retries that job after the same
+        # window, and its retry must resume the entry, not call it a duplicate
+        # and finish with nothing extracted.
+        claimable = RawEntry.processed_status.in_(RESUMABLE_STATUSES)
+        if self.options.take_over_stale:
+            stale_before = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(
+                minutes=max(1, config.INGESTION_STALE_AFTER_MINUTES)
+            )
+            claimable = or_(
+                claimable, (RawEntry.processed_status == "processing") & (RawEntry.created_at_utc < stale_before)
+            )
+        # The account lock first, as every other writer takes it: an account
+        # deletion then waits for this claim instead of deadlocking with it.
+        lock_active_user_for_write(self.session, self.user_id)
         claimed = (
             self.session.query(RawEntry)
-            .filter(
-                RawEntry.id == entry.id,
-                RawEntry.user_id == self.user_id,
-                RawEntry.processed_status.in_(RESUMABLE_STATUSES),
-            )
+            .filter(RawEntry.id == entry.id, RawEntry.user_id == self.user_id, claimable)
             .update(
                 {RawEntry.processed_status: "processing", RawEntry.processing_error: None}, synchronize_session=False
             )
@@ -215,7 +237,9 @@ class MessageIngestor:
         return self.text
 
     def _private_response(self, raw_entry: RawEntry) -> dict[str, Any] | None:
-        if not self.options.is_private or config.PRIVATE_ALLOW_LLM:
+        # The saved entry decides, not this delivery: a resumed attempt may not
+        # carry the private flag the entry was stored with.
+        if not raw_entry.is_private or config.PRIVATE_ALLOW_LLM:
             return None
         raw_entry.processed_status = "stored_private"
         lock_active_user_for_write(self.session, self.user_id)
@@ -231,8 +255,22 @@ class MessageIngestor:
         local_datetime = self.clock.local.strftime("%Y-%m-%d %H:%M %Z")
         try:
             return self.dependencies.extract(self.text, local_datetime), None
+        except UsageBudgetExceeded as exc:
+            # A spent budget is a pause, not a failure. The entry stays resumable,
+            # and the caller parks its job until the budget resets.
+            raw_entry.processed_status = "queued"
+            raw_entry.processing_error = "AI usage budget reached - queued until it resets."
+            lock_active_user_for_write(self.session, self.user_id)
+            self.session.commit()
+            return None, {
+                "type": "queued",
+                "entry_id": raw_entry.id,
+                "user_importance": raw_entry.user_importance,
+                "error": str(exc),
+                "budget_blocked": True,
+            }
         except Exception as exc:
-            retryable = _is_retryable_provider_failure(exc)
+            retryable = is_retryable_provider_failure(exc)
             raw_entry.processed_status = "queued" if retryable else "error"
             if retryable:
                 raw_entry.processing_error = f"Provider unavailable - queued for retry. {type(exc).__name__}"
@@ -358,7 +396,8 @@ def _message_clock(occurred_at_utc: datetime | None) -> _MessageClock:
     return _MessageClock(utc=utc, local=local, local_date=local.date())
 
 
-def _is_retryable_provider_failure(error: Exception) -> bool:
+def is_retryable_provider_failure(error: Exception) -> bool:
+    """Whether a model call failed because the provider is down or overloaded."""
     status = getattr(error, "status_code", None)
     if not isinstance(status, int):
         response = getattr(error, "response", None)

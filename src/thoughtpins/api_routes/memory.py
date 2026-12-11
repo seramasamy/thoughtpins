@@ -52,8 +52,9 @@ def create_memory_router(
         session = get_session()
         try:
             stats = MemoryStore(session, user_id=user_id).get_stats()
-            vault = config.vault_path()
-            vault_files = len(list(vault.rglob("*.md"))) if vault.exists() else 0
+            # This account's own projection only; the root holds every account's.
+            vault = config.vault_path() / user_id
+            vault_files = sum(1 for _ in vault.rglob("*.md")) if vault.exists() else 0
             return StatsResponse(
                 **stats,
                 uptime_seconds=round(time.time() - start_time, 1),

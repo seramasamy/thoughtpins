@@ -7,11 +7,16 @@ import shutil
 from pathlib import Path
 from uuid import uuid4
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from thoughtpins.config import config
 from thoughtpins.crypto import ENCRYPTED_BYTES_PREFIX, decrypt_bytes_scoped, encrypt_bytes_scoped
 from thoughtpins.tenancy import get_current_tenant_id
+
+
+class AttachmentStorageFull(ValueError):
+    """Keeping this original would take the account past its storage allowance."""
 
 
 def attachment_directory(user_id: str) -> Path:
@@ -50,6 +55,16 @@ def save_media_attachment(
             owned_session.commit()
             return result
     lock_active_user_for_write(session, owner)
+    # Originals share one database volume with every account; with no allowance
+    # one account could fill it. The account lock above is shared, so two
+    # uploads at the same moment can both pass; the overshoot is one file.
+    stored = (
+        session.query(func.coalesce(func.sum(StoredAttachment.byte_size), 0))
+        .filter(StoredAttachment.user_id == owner)
+        .scalar()
+    )
+    if int(stored or 0) + len(content) > config.ATTACHMENT_STORAGE_LIMIT_BYTES:
+        raise AttachmentStorageFull("This account's storage for uploaded originals is full")
     label = safe_filename(category or "media", fallback="media", max_length=40)
     name = safe_filename(Path(filename or "upload.bin").name, fallback="upload.bin", max_length=100)
     reference = Path("09_Attachments") / hashlib.sha256(owner.encode()).hexdigest() / f"{label}-{uuid4().hex}-{name}"
@@ -114,8 +129,7 @@ def export_attachments(user_id: str, target: Path) -> int:
             if len(content) != row.byte_size:
                 raise RuntimeError("Attachment integrity verification failed")
             # Neither uploaded names nor stored metadata can escape the projection.
-            name = f"{row.id}-{Path(row.original_filename).name}"
-            destination = target / name
+            destination = target / _export_name(row.id, row.original_filename)
             if destination.is_symlink():
                 raise RuntimeError("Unsafe attachment export destination")
             destination.write_bytes(content)
@@ -146,10 +160,18 @@ def attachment_manifest(session: Session, user_id: str) -> list[dict]:
             "original_filename": row.original_filename,
             "byte_size": row.byte_size,
             "created_at_utc": row.created_at_utc.isoformat(),
-            "vault_export_path": f"Attachments/{row.id}-{Path(row.original_filename).name}",
+            "vault_export_path": f"Attachments/{_export_name(row.id, row.original_filename)}",
         }
         for row in rows
     ]
+
+
+def _export_name(attachment_id: str, original_filename: str) -> str:
+    # Sanitised again: a name stored before filenames were capped in bytes could
+    # take the export past the 255 bytes Linux allows.
+    from thoughtpins.vault.markdown import safe_filename
+
+    return f"{attachment_id}-{safe_filename(Path(original_filename).name, fallback='upload.bin', max_length=100)}"
 
 
 def purge_attachments(user_id: str) -> None:

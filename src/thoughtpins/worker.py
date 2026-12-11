@@ -21,6 +21,7 @@ from thoughtpins.jobs import (
 )
 from thoughtpins.logging_config import setup_logging
 from thoughtpins.memory.entry_vectors import index_entry_vectors, repair_entry_vectors
+from thoughtpins.retention import sweep_retention_if_due
 from thoughtpins.vault.transfers import recover_vault_import_sessions, run_vault_import_session
 
 _recovery_lock = threading.Lock()
@@ -83,6 +84,8 @@ def recover_jobs_if_due(*, force: bool = False) -> int:
         _last_recovery_monotonic = now
         recovered = _recover_queue("ingestion-job", recover_pending_jobs)
         vault_recovered = _recover_queue("vault-import", recover_vault_import_sessions)
+        # Hourly, under the same lock; not counted as recovered work.
+        _recover_queue("retention", sweep_retention_if_due)
         if recovered or vault_recovered:
             logger.info(
                 "Worker relay dispatched {} ingestion job(s) and {} vault import(s)",
@@ -264,7 +267,13 @@ def main(argv: list[str] | None = None) -> None:
     # applies the payload-logger clamp, which matters more here than in the API:
     # extraction and ingestion are where journal text meets the provider SDK.
     setup_logging()
-    record_worker_heartbeat()
+    try:
+        record_worker_heartbeat()
+    except Exception as exc:
+        # Celery keeps retrying the broker while it starts and records the
+        # heartbeat once ready. Exiting here would spend Railway's ten restarts
+        # while Redis is still coming back, and leave the worker down for good.
+        logger.warning("Worker heartbeat not recorded at start ({}); continuing", type(exc).__name__)
     worker_args = argv or [
         "worker",
         "--loglevel",

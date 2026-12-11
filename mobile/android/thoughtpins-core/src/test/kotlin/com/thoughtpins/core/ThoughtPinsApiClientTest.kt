@@ -3,8 +3,10 @@ package com.thoughtpins.core
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -72,6 +74,36 @@ class ThoughtPinsApiClientTest {
             assertEquals("/v1/auth/refresh", refresh.path)
             assertNull(refresh.getHeader("Authorization"))
             assertEquals("Bearer new-access", retried.getHeader("Authorization"))
+        }
+    }
+
+    @Test
+    fun `a refresh the server refuses ends the stored session`() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(401).setBody("{\"detail\":\"expired\"}"))
+            server.enqueue(MockResponse().setResponseCode(401).setBody("{\"error\":{\"message\":\"Session revoked\"}}"))
+            val sessions = MemorySessionStore()
+            sessions.save(ApiSession("old-access", "old-refresh"))
+            val client = ThoughtPinsApiClient(server.url("/").toString(), sessions)
+
+            assertFailsWith<IOException> { client.me() }
+
+            assertNull(sessions.load())
+        }
+    }
+
+    @Test
+    fun `a refresh that fails because the server is down keeps the session for later`() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(401).setBody("{\"detail\":\"expired\"}"))
+            server.enqueue(MockResponse().setResponseCode(503).setBody("{\"error\":{\"message\":\"Maintenance\"}}"))
+            val sessions = MemorySessionStore()
+            sessions.save(ApiSession("old-access", "old-refresh"))
+            val client = ThoughtPinsApiClient(server.url("/").toString(), sessions)
+
+            assertFailsWith<IOException> { client.me() }
+
+            assertEquals(ApiSession("old-access", "old-refresh"), sessions.load())
         }
     }
 

@@ -8,7 +8,8 @@ from loguru import logger
 
 from thoughtpins.llm import ExtractedActionItem, ExtractedExpense, ExtractionResult
 
-_MONEY_RE = re.compile(r"\$(?P<amount>\d{1,7}(?:\.\d{1,2})?)")
+# Thousands separators first, or "$1,200" reads as a one-dollar expense.
+_MONEY_RE = re.compile(r"\$(?P<amount>(?:\d{1,3}(?:,\d{3})+|\d{1,7})(?:\.\d{1,2})?)")
 _PURCHASE_CUE_RE = re.compile(r"\b(?:bought|charged|cost|ordered|paid|picked up|purchased|spent)\b", re.IGNORECASE)
 _MERCHANT_RE = re.compile(r"\b(?:at|from)\s+(?P<merchant>[A-Z][A-Za-z0-9&'-]*(?:\s+[A-Z][A-Za-z0-9&'-]*){0,3})")
 _REASON_AFTER_AMOUNT_RE = re.compile(r"\b(?:on|for)\s+(?P<reason>[^.!?]{1,100})", re.IGNORECASE)
@@ -59,7 +60,7 @@ def _extract_expenses(raw_text: str, *, existing: list[ExtractedExpense]) -> lis
     recovered: list[ExtractedExpense] = []
     existing_amounts = {round(item.amount, 2) for item in existing if item.amount is not None}
     for match in _MONEY_RE.finditer(raw_text):
-        amount = float(match.group("amount"))
+        amount = float(match.group("amount").replace(",", ""))
         if round(amount, 2) in existing_amounts:
             continue
         context_start = max(0, match.start() - 220)

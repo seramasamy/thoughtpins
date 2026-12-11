@@ -9,14 +9,20 @@ from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Any
 
+# Windows reserves these whatever follows the first dot: CON.md is CON.
 WINDOWS_RESERVED_NAMES = {
     "CON",
     "PRN",
     "AUX",
     "NUL",
-    *(f"COM{i}" for i in range(1, 10)),
-    *(f"LPT{i}" for i in range(1, 10)),
+    "CONIN$",
+    "CONOUT$",
+    *(f"COM{i}" for i in range(10)),
+    *(f"LPT{i}" for i in range(10)),
 }
+# Linux allows 255 bytes per name, and a CJK character takes three. A stem this
+# long leaves room for the id and suffix the exporter may add.
+MAX_FILENAME_BYTES = 200
 ILLEGAL_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 OBSIDIAN_LINK_NOISE = re.compile(r"[\[\]#^%]")
 WIKILINK_LABEL_NOISE = str.maketrans({"[": "(", "]": ")", "|": "-"})
@@ -39,10 +45,14 @@ def safe_filename(name: str, *, fallback: str = "Untitled", max_length: int = 12
     value = WHITESPACE.sub(" ", value).strip(" .")
     if not value:
         value = fallback
-    if value.upper() in WINDOWS_RESERVED_NAMES:
-        value = f"{value} note"
+    base, dot, rest = value.partition(".")
+    if base.rstrip().upper() in WINDOWS_RESERVED_NAMES:
+        value = f"{base.rstrip()} note{dot}{rest}"
     if len(value) > max_length:
         value = value[:max_length].rstrip(" .")
+    encoded = value.encode("utf-8")
+    if len(encoded) > MAX_FILENAME_BYTES:
+        value = encoded[:MAX_FILENAME_BYTES].decode("utf-8", errors="ignore").rstrip(" .")
     return value or fallback
 
 

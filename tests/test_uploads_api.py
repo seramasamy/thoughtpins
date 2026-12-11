@@ -172,3 +172,37 @@ def test_upload_empty_and_invalid_base64_are_rejected(isolated_db):
     assert "empty" in empty.json()["error"]["message"].lower()
     assert invalid.status_code == 400
     assert "base64" in invalid.json()["error"]["message"].lower()
+
+
+def test_originals_stop_being_kept_once_the_account_allowance_is_used(isolated_db, monkeypatch, tmp_path):
+    """Every original lands in the shared database volume; without an allowance one account could fill it."""
+    from fastapi.testclient import TestClient
+
+    from thoughtpins import library
+    from thoughtpins.api import app
+    from thoughtpins.config import config
+    from thoughtpins.db import StoredAttachment
+    from thoughtpins.store import get_session
+
+    monkeypatch.setattr(library, "schedule_document_memory_indexing", lambda memories: None)
+    monkeypatch.setattr(config, "vault_path", lambda: tmp_path / "vault")
+    monkeypatch.setattr(config, "ATTACHMENT_STORAGE_LIMIT_BYTES", 150, raising=False)
+    client = TestClient(app)
+
+    def upload(name: str, marker: str) -> dict:
+        text = f"The {marker} note is one of two uploads checked against the storage allowance.".encode()
+        response = client.post(
+            "/v1/uploads",
+            json={"filename": name, "destination": "library", "content_base64": _b64(text)},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    first = upload("first.txt", "amber")
+    second = upload("second.txt", "cobalt")
+
+    assert first["attachment_saved"] is True
+    assert second["attachment_saved"] is False and second["attachment_ref"] is None
+    assert second["status"] == "processed" and second["document_id"]
+    with get_session() as session:
+        assert session.query(StoredAttachment).count() == 1

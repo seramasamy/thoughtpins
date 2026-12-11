@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 from typing import Optional
 
@@ -20,6 +21,11 @@ from thoughtpins.db import (
     Relationship,
 )
 from thoughtpins.store import get_session
+
+
+def like_literal(text: str) -> str:
+    """Escape LIKE wildcards so text matches only itself; pair with ``escape="\\"``."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 class MemoryStore:
@@ -42,7 +48,9 @@ class MemoryStore:
         if result:
             return result
 
-        q = self._scope(self._session.query(Entity), Entity).filter(Entity.canonical_name.ilike(name))
+        q = self._scope(self._session.query(Entity), Entity).filter(
+            Entity.canonical_name.ilike(like_literal(name), escape="\\")
+        )
         if entity_type:
             q = q.filter(Entity.type == entity_type)
         result = q.first()
@@ -59,14 +67,18 @@ class MemoryStore:
             if ent_stripped == name_stripped:
                 return ent
 
+        # Whole words only, so "Al" finds "Al Green" but not "Natalie".
+        whole_word = re.compile(rf"(?<!\w){re.escape(name_stripped)}(?!\w)")
         for ent in all_entities:
-            if name_stripped and name_stripped in ent.canonical_name.lower():
+            if name_stripped and whole_word.search(ent.canonical_name.lower()):
                 return ent
 
         return None
 
     def find_entities(self, name_fragment: str, entity_type: str | None = None) -> list[Entity]:
-        q = self._scope(self._session.query(Entity), Entity).filter(Entity.canonical_name.ilike(f"%{name_fragment}%"))
+        q = self._scope(self._session.query(Entity), Entity).filter(
+            Entity.canonical_name.ilike(f"%{like_literal(name_fragment)}%", escape="\\")
+        )
         if entity_type:
             q = q.filter(Entity.type == entity_type)
         return q.all()

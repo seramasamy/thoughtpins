@@ -527,6 +527,12 @@ class ThoughtPinsApiClient(
         response.use {
             val responseText = it.body.string()
             if (!it.isSuccessful) {
+                // A refused refresh token is a session that has ended (signed out
+                // elsewhere, or revoked): forget it, so the app returns to sign-in
+                // instead of repeating the failure. An outage (5xx) keeps the session.
+                if (it.code == 401 || it.code == 403) {
+                    sessionStore.save(null)
+                }
                 val message = sanitizedErrorMessage(responseText)
                 throw IOException("HTTP ${it.code}${message?.let { text -> ": $text" } ?: ""}")
             }

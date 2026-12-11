@@ -8,6 +8,7 @@ import logging
 import re
 import sys
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from loguru import logger
 
@@ -60,6 +61,11 @@ def _scrub_sentry_event(event: dict, hint: dict) -> dict | None:
         request.pop("data", None)
         request.pop("cookies", None)
         request["query_string"] = ""
+        url = request.get("url")
+        if isinstance(url, str):
+            # The same redaction as the access log: /v1/people/{name} carries a name.
+            parts = urlsplit(url)
+            request["url"] = urlunsplit((parts.scheme, parts.netloc, redact_path(parts.path), "", ""))
         headers = request.get("headers")
         if isinstance(headers, dict):
             for header in ("Authorization", "Cookie", "X-API-Key"):

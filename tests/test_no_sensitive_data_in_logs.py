@@ -523,6 +523,17 @@ def test_the_scrubbed_sentry_event_for_a_chat_crash_has_no_content():
     assert scrubbed["exception"]["values"], "the stack context should survive scrubbing"
 
 
+def test_a_name_in_the_url_of_a_crash_report_is_redacted_like_the_access_log():
+    from thoughtpins.logging_config import _scrub_sentry_event
+
+    event = {"request": {"url": "https://api.thoughtpins.com/v1/people/Priya%20Raman?q=Priya", "method": "GET"}}
+
+    scrubbed = _scrub_sentry_event(event, {})
+
+    assert scrubbed is not None
+    assert scrubbed["request"]["url"] == "https://api.thoughtpins.com/v1/people/{redacted}"
+
+
 def test_an_exception_message_is_withheld_but_its_type_and_frames_are_kept(captured_loguru):
     """logger.exception() attaches the traceback itself; its last line is the message.
 

@@ -24,7 +24,7 @@
 7. Check:
    - `GET /health`
    - authenticated `GET /v1/health/deep`
-   - authenticated `GET /v1/metrics`
+   - `GET /v1/metrics` as the operator (an admin account or the API key)
    - `GET /app`
    - `GET /v1/client-config`
 8. Verify tenant isolation:
@@ -72,8 +72,13 @@ python scripts/deploy_railway.py             # deploy origin/main to production
 ```
 
 The script refuses when migrations were added since the builds production is
-running. Apply them first (step 5, with `DATABASE_PUBLIC_URL` from a
-workstation), then rerun with `--migrations-applied`. A build from before
+running. Apply them first, then rerun with `--migrations-applied`. Production's
+database has no public address, and `railway ssh` reaches the running build,
+which does not yet contain the new migration files. So: add a TCP proxy to the
+Postgres service in the Railway dashboard, run `alembic upgrade head` from a
+checkout of the commit being deployed with `DATABASE_URL` pointing at the proxy
+as the table owner (`postgres`), then remove the proxy. No release since v1.0.0
+has added a migration, so confirm each step the first time. A build from before
 revision stamping reports no revision, so the first stamped deploy needs the
 baseline named explicitly with `--since <sha>`, once per deployed build, taken
 from each service's Railway deployment note. Pass `--project <id>` when running

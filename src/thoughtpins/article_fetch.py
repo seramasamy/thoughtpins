@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import socket
+import time
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
@@ -40,6 +41,10 @@ from thoughtpins.config import config
 from thoughtpins_sources.open_access import OpenAccessCandidate, resolve_open_access
 
 URL_RE = re.compile(r"https?://[^\s<>\]\)\"']+", re.IGNORECASE)
+# The whole fetch, redirects included. The client timeout applies to each read
+# alone, so a server sending a byte every few seconds held a request thread
+# for as long as it liked.
+FETCH_DEADLINE_SECONDS = 30.0
 
 
 __all__ = [
@@ -112,7 +117,7 @@ def fetch_url_text(url: str) -> FetchedSource:
     for provider in providers:
         try:
             if provider == "substack":
-                fetched = _fetch_with_substack_public_feed(fetch_url)
+                fetched = _fetch_with_substack_public_feed(fetch_url, read_url=_read_public_http_url)
             elif provider == "local":
                 fetched = _fetch_with_local_http(fetch_url)
             elif provider == "jina":
@@ -317,6 +322,7 @@ def _fetch_with_local_http(url: str) -> FetchedSource:
 
 def _read_public_http_url(url: str, *, client: httpx.Client | None = None) -> _PublicHttpPayload:
     """Read a bounded public response while validating every redirect hop."""
+    deadline = time.monotonic() + FETCH_DEADLINE_SECONDS
     owns_client = client is None
     http = client or httpx.Client(
         timeout=config.ARTICLE_FETCH_TIMEOUT_SECONDS,
@@ -332,7 +338,9 @@ def _read_public_http_url(url: str, *, client: httpx.Client | None = None) -> _P
             dns_safe, dns_error = _validate_public_dns(current_url)
             if not dns_safe:
                 raise ValueError(dns_error)
-            with http.stream("GET", current_url, follow_redirects=False) as response:
+            # One slow read may not run far past the deadline either.
+            timeout = httpx.Timeout(min(config.ARTICLE_FETCH_TIMEOUT_SECONDS, _remaining(deadline)))
+            with http.stream("GET", current_url, follow_redirects=False, timeout=timeout) as response:
                 if response.status_code in {301, 302, 303, 307, 308}:
                     location = response.headers.get("location", "").strip()
                     if not location:
@@ -344,7 +352,7 @@ def _read_public_http_url(url: str, *, client: httpx.Client | None = None) -> _P
                     current_url = urljoin(str(response.url), location)
                     continue
                 response.raise_for_status()
-                content = _read_bounded_response(response, config.ARTICLE_MAX_FETCH_BYTES)
+                content = _read_bounded_response(response, config.ARTICLE_MAX_FETCH_BYTES, deadline=deadline)
                 return _PublicHttpPayload(
                     url=str(response.url),
                     status_code=response.status_code,
@@ -358,10 +366,19 @@ def _read_public_http_url(url: str, *, client: httpx.Client | None = None) -> _P
             http.close()
 
 
-def _read_bounded_response(response: httpx.Response, limit: int) -> bytes:
+def _remaining(deadline: float) -> float:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise httpx.TimeoutException(f"Article fetch exceeded its {FETCH_DEADLINE_SECONDS:g} second limit.")
+    return left
+
+
+def _read_bounded_response(response: httpx.Response, limit: int, *, deadline: float | None = None) -> bytes:
     remaining = max(1, int(limit))
     content = bytearray()
     for chunk in response.iter_bytes():
+        if deadline is not None:
+            _remaining(deadline)
         if not chunk:
             continue
         content.extend(chunk[:remaining])

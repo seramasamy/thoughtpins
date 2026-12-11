@@ -81,9 +81,22 @@ def generate_conversation_reply(
     chat_source: str = CHAT_SOURCE,
     trim: Callable[[str], str] | None = None,
     persist: Callable[[], object] | None = None,
+    history: list[dict[str, str]] | None = None,
+    on_context: Callable[[str], object] | None = None,
 ) -> str:
-    """Generate one memory-aware chat reply for any product surface."""
-    history = CONVERSATION_CACHE.get(chat_id, [])
+    """Generate one memory-aware chat reply for any product surface.
+
+    Pass ``history`` when the caller keeps the conversation itself (the API
+    reads it from the account's own stored messages). The process-wide cache is
+    then neither read nor written: its keys carry no account, so two users'
+    requests could otherwise swap histories.
+
+    ``on_context`` receives the memory context the reply was built from, so a
+    caller can report its size without building it a second time.
+    """
+    from_cache = history is None
+    if history is None:
+        history = CONVERSATION_CACHE.get(chat_id, [])
     history = history[-HISTORY_MAX_MESSAGES:]
 
     try:
@@ -111,6 +124,8 @@ def generate_conversation_reply(
         profile = get_response_profile(None, None, chat_id)
         style_prompt = ""
         memory_context = ""
+    if on_context is not None:
+        on_context(memory_context)
 
     system_prompt = get_conversation_system_prompt(chat_id, personality_profile=profile)
     system_prompt += f"\n\n{MEMORY_EVIDENCE_POLICY}"
@@ -155,5 +170,6 @@ def generate_conversation_reply(
     response = enforce_response_style(response, profile.id)
     if trim:
         response = trim(response)
-    remember_conversation_turn(chat_id, history, text, response, persist=persist)
+    if from_cache:
+        remember_conversation_turn(chat_id, history, text, response, persist=persist)
     return response

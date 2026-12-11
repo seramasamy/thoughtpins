@@ -11,7 +11,7 @@ material grouped so each surface stays easy to audit.
 | | |
 | --- | --- |
 | [How your data is handled](DATA_HANDLING.md) | Custody, what leaves the service and when, export, deletion, self-hosting, known gaps |
-| [Long-term operation](operations/LONG_TERM_OPERATION.md) | Running v1.0.0 unattended: what stays fixed, what can change on its own, and the setting that fixes each |
+| [Long-term operation](operations/LONG_TERM_OPERATION.md) | Running v1.0 unattended: what stays fixed, what can change on its own, and the setting that fixes each |
 | [ARCHITECTURE_MODULES.md](../ARCHITECTURE_MODULES.md) | Which module owns which concern. **Read before adding a feature.** |
 | [Codebase walkthrough](architecture/TECHNICAL_REVIEW_GUIDE.md) | Module boundaries, local examples and verification commands |
 | [RUNNING.md](operations/RUNNING.md) | Full local setup, the API surface, and pre-deploy checks |
@@ -72,6 +72,7 @@ material grouped so each surface stays easy to audit.
 | [OPEN_SOURCE_RELEASE_CHECKLIST.md](release/OPEN_SOURCE_RELEASE_CHECKLIST.md) | What must be true before the repository goes public |
 | [FREE_LAUNCH_POLICY.md](release/FREE_LAUNCH_POLICY.md) | The machine-checked no-monetisation contract |
 | [PRIVACY_AND_STORE_READINESS.md](release/PRIVACY_AND_STORE_READINESS.md) | App Store and Play Store privacy readiness |
+| [V1_1_0_REVIEW_LOG.md](release/V1_1_0_REVIEW_LOG.md) | The final review: every fix, where it lives, and the test that covers it |
 | [RELEASE_VERSIONING.md](release/RELEASE_VERSIONING.md) | Backend, web, iOS, and Android versioning |
 | [HOMEPAGE_MOTION_REVIEW.md](release/HOMEPAGE_MOTION_REVIEW.md) | Homepage structure, static architecture diagram, motion lifecycle and native graphics review |
 | [APP_STORE_APPROVAL_PLAN.md](release/APP_STORE_APPROVAL_PLAN.md) · [APP_REVIEW_RISK_REGISTER.md](release/APP_REVIEW_RISK_REGISTER.md) | Submission plan and review risks |

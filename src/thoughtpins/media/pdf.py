@@ -30,7 +30,8 @@ import re
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -73,6 +74,21 @@ class PdfLimits:
     ocr_page_limit: int
     # Take one of the process's OCR slots, or report OCR busy without one.
     limit_concurrency: bool
+
+
+@contextmanager
+def request_ocr_slot() -> Iterator[bool]:
+    """Hold one of the process's OCR slots, or yield False when all are taken.
+
+    Photo uploads take the same slots as scanned PDFs, so between them they
+    cannot keep every API worker on OCR.
+    """
+    held = _OCR_SLOTS.acquire(blocking=False)
+    try:
+        yield held
+    finally:
+        if held:
+            _OCR_SLOTS.release()
 
 
 def request_limits() -> PdfLimits:

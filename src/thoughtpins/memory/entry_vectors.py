@@ -40,6 +40,10 @@ _REPAIR_PAGE_SIZE = 128
 _REPAIR_TIME_BUDGET_SECONDS = 600.0
 # Looked up by every repair run; no memory has this id.
 _INDEX_PROBE_ID = "vector-repair-probe"
+# Texts per embedding request. A long saved document becomes hundreds of
+# memories, and one request for all of them can exceed what the provider takes
+# in a single call, failing the same way on every retry.
+_EMBED_BATCH_SIZE = 64
 
 
 @dataclass
@@ -192,16 +196,19 @@ def _repair_account(
             query = _live_memories(session, user_id)
             if since is not None:
                 query = query.filter(Memory.created_at_utc >= since)
-            query = query.order_by(Memory.created_at_utc.asc(), Memory.id.asc())
-            offset = 0
+            # Pages continue after the last id seen rather than at an offset: a
+            # memory superseded or deleted mid-pass shifted every later row back
+            # by one, and the offset then stepped over a row that needed repair.
+            query = query.order_by(Memory.id.asc())
+            last_id = ""
             while True:
                 if time.monotonic() >= deadline:
                     stats.complete = False
                     return
-                page = query.offset(offset).limit(_REPAIR_PAGE_SIZE).all()
+                page = query.filter(Memory.id > last_id).limit(_REPAIR_PAGE_SIZE).all()
                 if not page:
                     return
-                offset += len(page)
+                last_id = page[-1].id
                 stats.scanned += len(page)
                 missing = set(store.missing_ids([memory.id for memory in page]))
                 if missing:
@@ -222,7 +229,12 @@ def _index_memories(session: Session, user_id: str, memories: list[Memory]) -> i
     if not rows:
         return 0
     store = get_vector_store()
-    vectors = store.embed_documents([text for _, text, _ in rows])
+    texts = [text for _, text, _ in rows]
+    vectors = [
+        vector
+        for start in range(0, len(texts), _EMBED_BATCH_SIZE)
+        for vector in store.embed_documents(texts[start : start + _EMBED_BATCH_SIZE])
+    ]
     try:
         lock_active_user_for_write(session, user_id)
     except ValueError:

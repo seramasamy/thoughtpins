@@ -222,6 +222,78 @@ def test_the_repair_sweep_leaves_memories_outside_its_lookback(client, embedder)
     assert repair_entry_vectors(lookback_hours=None).indexed == len(memory_ids)
 
 
+def _add_memories(entry_id: str, user_id: str, count: int) -> list[str]:
+    from thoughtpins.db import Memory
+    from thoughtpins.store import get_session
+
+    with get_session() as session:
+        memories = [
+            Memory(user_id=user_id, raw_entry_id=entry_id, memory_type="event", text=f"Northstar chunk {index}")
+            for index in range(count)
+        ]
+        session.add_all(memories)
+        session.commit()
+        return [memory.id for memory in memories]
+
+
+def test_the_repair_sweep_visits_every_row_when_an_earlier_one_changes_mid_pass(client, embedder, monkeypatch):
+    """Paging by offset skipped a row whenever one already seen stopped being live."""
+    from datetime import datetime
+
+    import thoughtpins.memory.entry_vectors as entry_vectors
+    from thoughtpins.db import Memory
+    from thoughtpins.store import get_session
+
+    user_id, headers = _sign_in(client, "vectors-repair-paging@thoughtpins.com")
+    entry_id = _save_unindexed(client, headers, embedder)
+    _add_memories(entry_id, user_id, 4)
+    memory_ids = _memory_ids(entry_id)
+    monkeypatch.setattr(entry_vectors, "_REPAIR_PAGE_SIZE", 2)
+    store = _store()
+    real_missing_ids = store.missing_ids
+    superseded: list[str] = []
+
+    def missing_ids(ids: list[str]) -> list[str]:
+        missing = real_missing_ids(ids)
+        if not superseded and ids[0] in memory_ids:
+            # A correction supersedes a row of the first page while it is handled.
+            superseded.append(ids[0])
+            with get_session() as session:
+                session.query(Memory).filter(Memory.id == ids[0]).update({Memory.valid_to: datetime(2026, 12, 1)})
+                session.commit()
+        return missing
+
+    monkeypatch.setattr(store, "missing_ids", missing_ids)
+    repaired = entry_vectors.repair_entry_vectors(lookback_hours=None)
+
+    live = [memory_id for memory_id in memory_ids if memory_id not in superseded]
+    assert repaired.scanned == len(memory_ids)
+    assert real_missing_ids(live) == [], "a live memory was stepped over and left unindexed"
+
+
+def test_a_long_document_is_embedded_in_bounded_batches(client, embedder, monkeypatch):
+    """One request for every chunk of a long document can exceed the provider's limit."""
+    import thoughtpins.llm.client as llm_client
+    from thoughtpins.memory.entry_vectors import index_entry_vectors
+
+    user_id, headers = _sign_in(client, "vectors-batches@thoughtpins.com")
+    entry_id = _save_unindexed(client, headers, embedder)
+    _add_memories(entry_id, user_id, 149)
+    memory_ids = _memory_ids(entry_id)
+    real_embed = llm_client.get_embeddings
+    batches: list[int] = []
+
+    def embed(texts: list[str]) -> list[list[float]]:
+        batches.append(len(texts))
+        return real_embed(texts)
+
+    monkeypatch.setattr(llm_client, "get_embeddings", embed)
+
+    assert index_entry_vectors(entry_id, user_id) == len(memory_ids) == 150
+    assert batches == [64, 64, 22]
+    assert _store().missing_ids(memory_ids) == []
+
+
 def _record_upserts(monkeypatch) -> list[list[str]]:
     store = _store()
     real_add = store.add

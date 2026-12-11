@@ -40,7 +40,7 @@ env:
 
 jobs:
   python:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     steps:
@@ -159,7 +159,7 @@ jobs:
         run: python scripts/check_production_config_shape.py
 
   postgres:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
       postgres:
@@ -233,7 +233,7 @@ jobs:
           python scripts/verify_postgres_rls.py
 
   web:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
       run:
@@ -293,7 +293,7 @@ jobs:
           retention-days: 14
 
   android:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
       run:
@@ -317,7 +317,7 @@ jobs:
   # commits here are Python or documentation. Seconds on Linux to answer.
   ios-changes:
     if: github.event_name == 'push'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       touched: ${{ steps.check.outputs.touched }}
@@ -621,7 +621,7 @@ jobs:
         run: security delete-keychain "$SIGNING_KEYCHAIN" || true
 
   container:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     steps:

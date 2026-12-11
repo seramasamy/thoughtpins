@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import io
 import json
+import lzma
 import re
 import stat
 import zipfile
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import PurePosixPath
@@ -21,10 +23,19 @@ MAX_MEMBER_BYTES = 5 * 1024 * 1024
 MAX_MEMBERS = 100_100
 MAX_PATH_DEPTH = 24
 MAX_COMPRESSION_RATIO = 200
+# Note text an import inside an API request may hold at once. Larger vaults go
+# through the resumable upload, which runs on the worker.
+DIRECT_IMPORT_MAX_NOTE_BYTES = 64 * 1024 * 1024
+# What one damaged member raises while it is decompressed: a bad CRC or
+# overlapping entries, a corrupt stream, or a method Python cannot read.
+_MEMBER_READ_ERRORS = (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, NotImplementedError, OSError)
 
 _THOUGHTPINS_MANIFEST = "thoughtpins-vault-manifest.json"
 _JOURNAL_PATH_PARTS = {"entries", "journal", "journals", "diary", "daily", "daily notes", "daily-notes"}
 _IGNORED_PATH_PARTS = {".git", ".obsidian", ".trash", "__macosx", "_system", "_indexes"}
+# One line, no lazy group before a trailing `\s*$`: that shape backtracked
+# quadratically on a long run of spaces and froze the whole process.
+_TITLE_HEADING = re.compile(r"(?m)^#[^\S\n]+(\S[^\n]*)")
 
 
 @dataclass(frozen=True)
@@ -33,6 +44,10 @@ class VaultNote:
     title: str
     metadata: dict[str, Any]
     body: str
+
+
+class VaultArchiveTooLarge(ValueError):
+    """The notes in an archive add up to more than the caller will hold at once."""
 
 
 @dataclass(frozen=True)
@@ -45,8 +60,18 @@ class VaultArchive:
     canvases_discovered: int
 
 
-def read_vault_archive(archive: bytes, warning_sink: Callable[[str], None]) -> VaultArchive:
-    """Read a ZIP into normalized notes while enforcing archive safety limits."""
+def read_vault_archive(
+    archive: bytes,
+    warning_sink: Callable[[str], None],
+    *,
+    max_note_bytes: int | None = None,
+) -> VaultArchive:
+    """Read a ZIP into normalized notes while enforcing archive safety limits.
+
+    Every note is held in memory until the import walks them, so
+    ``max_note_bytes`` bounds the note text read, not just the archive.
+    """
+    note_limit = max_note_bytes or MAX_EXPANDED_BYTES
 
     try:
         package = zipfile.ZipFile(io.BytesIO(archive))
@@ -75,6 +100,7 @@ def read_vault_archive(archive: bytes, warning_sink: Callable[[str], None]) -> V
         attachments_skipped = 0
         structural_files_skipped = 0
         canvases_discovered = 0
+        retained_bytes = 0
         for member, raw_path in safe_members:
             path = _without_root(raw_path, root)
             if _ignored_path(path):
@@ -89,11 +115,16 @@ def read_vault_archive(archive: bytes, warning_sink: Callable[[str], None]) -> V
                     structural_files_skipped += 1
                     continue
                 try:
-                    canvas = load_canvas_bytes(_read_member(package, member))
+                    payload = _read_member(package, member)
+                    canvas = load_canvas_bytes(payload)
                     title, body = canvas_to_markdown(path, canvas)
                 except ValueError as exc:
                     warning_sink(f"Skipped invalid Canvas {path.as_posix()}: {exc}")
                     continue
+                except _MEMBER_READ_ERRORS:
+                    warning_sink(f"Skipped unreadable file: {path.as_posix()}")
+                    continue
+                retained_bytes = _retain(retained_bytes, len(payload), note_limit)
                 notes.append(
                     VaultNote(
                         path=path.as_posix(),
@@ -116,6 +147,10 @@ def read_vault_archive(archive: bytes, warning_sink: Callable[[str], None]) -> V
             except UnicodeDecodeError:
                 warning_sink(f"Skipped non-UTF-8 note: {path.as_posix()}")
                 continue
+            except _MEMBER_READ_ERRORS:
+                warning_sink(f"Skipped unreadable file: {path.as_posix()}")
+                continue
+            retained_bytes = _retain(retained_bytes, len(payload), note_limit)
             try:
                 metadata, body = parse_obsidian_frontmatter(markdown)
             except ValueError as exc:
@@ -170,6 +205,16 @@ def _safe_member_path(member: zipfile.ZipInfo) -> PurePosixPath:
     return path
 
 
+def _retain(retained: int, size: int, limit: int) -> int:
+    total = retained + size
+    if total > limit:
+        raise VaultArchiveTooLarge(
+            f"Vault notes exceed the {limit // (1024 * 1024)} MB a single request can import; "
+            "use the resumable vault upload instead"
+        )
+    return total
+
+
 def _read_member(package: zipfile.ZipFile, member: zipfile.ZipInfo) -> bytes:
     with package.open(member, "r") as handle:
         payload = handle.read(MAX_MEMBER_BYTES + 1)
@@ -202,7 +247,9 @@ def _is_thoughtpins_export(
             continue
         try:
             payload = json.loads(_read_member(package, member).decode("utf-8-sig"))
-        except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        except (ValueError, RecursionError, *_MEMBER_READ_ERRORS):
+            return False
+        if not isinstance(payload, dict):
             return False
         return payload.get("app") == "Thought Pins" and payload.get("format") == "obsidian-compatible-vault"
     return False
@@ -222,9 +269,17 @@ def _ignored_path(path: PurePosixPath) -> bool:
 def _note_title(path: PurePosixPath, metadata: dict[str, Any], body: str) -> str:
     title = str(metadata.get("title") or "").strip()
     if not title:
-        heading = re.search(r"(?m)^#\s+(.+?)\s*$", body)
+        heading = _TITLE_HEADING.search(body)
         title = heading.group(1).strip() if heading else path.stem
     return title[:512] or "Untitled"
 
 
-__all__ = ["MAX_ARCHIVE_BYTES", "MAX_MEMBERS", "VaultArchive", "VaultNote", "read_vault_archive"]
+__all__ = [
+    "DIRECT_IMPORT_MAX_NOTE_BYTES",
+    "MAX_ARCHIVE_BYTES",
+    "MAX_MEMBERS",
+    "VaultArchive",
+    "VaultArchiveTooLarge",
+    "VaultNote",
+    "read_vault_archive",
+]

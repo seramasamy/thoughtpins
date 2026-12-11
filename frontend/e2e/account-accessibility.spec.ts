@@ -29,14 +29,12 @@ for (const colorScheme of ["dark", "light"] as const) {
       await expect(page.getByLabel("Response voice")).toBeEnabled();
       await page.getByLabel("Response voice").selectOption("clear");
       await expect(page.getByText("Preferences saved", { exact: true })).toBeVisible();
+      const download = page.waitForEvent("download");
       await page.getByRole("button", { name: "Account JSON", exact: true }).click();
-      const exported = page.getByLabel("Exported account data");
-      await expect(exported).toBeVisible();
-      await exported.focus();
-      await expect(exported).toBeFocused();
+      expect((await download).suggestedFilename()).toMatch(/^thought-pins-account-\d{4}-\d{2}-\d{2}\.json$/);
       await page.getByLabel("Type DELETE to confirm account deletion").fill("DELETE");
       await expect(page.getByRole("button", { name: "Delete", exact: true })).toBeEnabled();
-      await expect(page.getByText("Export loaded", { exact: true })).toBeVisible();
+      await expect(page.getByText("Account data downloaded", { exact: true })).toBeVisible();
       // Inspect settled styles: the old contrast issue appeared after animation.
       await page.evaluate(async () => {
         await Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => undefined)));

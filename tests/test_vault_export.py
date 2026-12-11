@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 import sys
+import time
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -707,3 +709,136 @@ def test_a_failed_repackage_keeps_the_previous_complete_export(tmp_path, monkeyp
 
     assert target.read_bytes() == complete
     assert sorted(p.name for p in target.parent.iterdir()) == ["vault.zip"]
+
+
+def test_entry_titles_and_wikilinks_are_scanned_in_linear_time():
+    """A long run of `[` in an entry once froze the export for minutes or hours."""
+    from thoughtpins.db import RawEntry
+    from thoughtpins.vault.export_format import _entry_title
+    from thoughtpins.vault.frontmatter import extract_wikilinks
+    from thoughtpins.vault.validator import VaultValidationResult, _validate_wikilinks
+
+    brackets = "[" * 200_000
+    for scan in (
+        lambda: _entry_title(RawEntry(raw_text=brackets, id="0123456789abcdef")),
+        lambda: _validate_wikilinks("Notes/a.md", brackets, set(), VaultValidationResult(root=".")),
+        lambda: extract_wikilinks("[" * 1_000_000),
+    ):
+        started = time.perf_counter()
+        scan()
+        assert time.perf_counter() - started < 2.0
+
+    entry = RawEntry(raw_text="## [[People/Maya|Maya]] met [[Lumen]] at [[[Atlas]]", id="0123456789abcdef")
+    assert _entry_title(entry) == "Maya met Lumen at [Atlas"
+    assert extract_wikilinks("See [[People/Maya|Maya]] and [[[Atlas]]") == ["Atlas", "People/Maya|Maya"]
+
+
+def test_export_filenames_fit_linux_and_avoid_every_reserved_windows_name():
+    from thoughtpins.vault.markdown import safe_filename
+
+    long_title = safe_filename("記" * 120)
+    assert len(long_title.encode("utf-8")) <= 200
+    assert long_title == "記" * 66
+    for reserved in ("CON.x", "com0", "LPT0.notes", "CONIN$", "aux .txt"):
+        stem = safe_filename(reserved).split(".", 1)[0].rstrip().upper()
+        assert stem not in {"CON", "COM0", "LPT0", "CONIN$", "AUX"}, reserved
+    assert safe_filename("CON.x") == "CON note.x"
+    assert safe_filename("Console notes") == "Console notes"
+
+
+def test_vault_validator_flags_reserved_windows_names_before_the_first_dot(tmp_path):
+    from thoughtpins.vault.validator import VaultValidationResult, _validate_path
+
+    result = VaultValidationResult(root=str(tmp_path))
+    _validate_path("Notes/CON.backup.md", result)
+    _validate_path("Notes/Console.md", result)
+
+    assert [finding.path for finding in result.errors] == ["Notes/CON.backup.md"]
+
+
+def test_vault_download_leaves_no_plaintext_copy_on_the_server(isolated_db, monkeypatch, tmp_path):
+    """The download used to leave decrypted notes and the ZIP in the shared vault folder."""
+    import tempfile
+
+    from fastapi.testclient import TestClient
+
+    from thoughtpins.api import app
+    from thoughtpins.config import config
+    from thoughtpins.db import RawEntry
+    from thoughtpins.store import get_session
+    from thoughtpins.users import get_or_create_default_user
+    from thoughtpins.utils import hash_text
+
+    vault_root = tmp_path / "vault"
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    _set_vault_path(monkeypatch, config, vault_root)
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    with get_session() as session:
+        user = get_or_create_default_user(session=session)
+        session.add(
+            RawEntry(
+                user_id=user.id,
+                created_at_utc=datetime(2026, 5, 24, 9, 0),
+                local_date=datetime(2026, 5, 24).date(),
+                local_time="09:00",
+                source="api",
+                raw_text="A private line that should leave only inside the download.",
+                content_hash=hash_text("download cleanup"),
+                processed_status="completed",
+            )
+        )
+        session.commit()
+
+    response = TestClient(app).get("/v1/export/vault/download")
+
+    assert response.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(response.content)) as package:
+        assert any(name.startswith("Entries/") for name in package.namelist())
+    assert not vault_root.exists() or list(vault_root.rglob("*")) == []
+    assert list(scratch.iterdir()) == []
+
+
+def test_an_abandoned_download_is_cleared_by_the_next_export(monkeypatch, tmp_path):
+    """A client that drops a download skips its clean-up task, leaving decrypted files behind."""
+    import os
+    import tempfile
+    import time
+
+    from thoughtpins.api_routes import exports
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    abandoned = tmp_path / "thoughtpins-vault-abandoned"
+    (abandoned / "Entries").mkdir(parents=True)
+    two_hours_ago = time.time() - 7_200
+    os.utime(abandoned, (two_hours_ago, two_hours_ago))
+    in_progress = tmp_path / "thoughtpins-vault-in-progress"
+    in_progress.mkdir()
+
+    exports._remove_abandoned_exports()
+
+    assert not abandoned.exists()
+    assert in_progress.exists()
+
+
+def test_status_counts_only_the_callers_own_export_files(isolated_db, monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from thoughtpins.api import app
+    from thoughtpins.config import config
+    from thoughtpins.store import get_session
+    from thoughtpins.users import get_or_create_default_user
+
+    vault_root = tmp_path / "vault"
+    _set_vault_path(monkeypatch, config, vault_root)
+    with get_session() as session:
+        user_id = get_or_create_default_user(session=session).id
+    (vault_root / "another-account").mkdir(parents=True)
+    (vault_root / "another-account" / "Private.md").write_text("# Not yours\n", encoding="utf-8")
+    (vault_root / user_id).mkdir()
+    (vault_root / user_id / "Mine.md").write_text("# Yours\n", encoding="utf-8")
+
+    response = TestClient(app).get("/v1/status")
+
+    assert response.status_code == 200
+    assert response.json()["vault_files"] == 1

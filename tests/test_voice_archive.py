@@ -316,6 +316,23 @@ def test_voice_archive_rejects_path_escape(isolated_db, monkeypatch, tmp_path):
         _resolve_storage_ref("../../outside.voice.enc")
 
 
+def test_a_failed_archive_deletion_does_not_show_its_internal_reason(isolated_db, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from thoughtpins.api import app
+    from thoughtpins.voice_archive import VoiceArchiveError
+
+    def refuse(session, user_id):
+        raise VoiceArchiveError("Voice archive reference escaped its storage root")
+
+    monkeypatch.setattr("thoughtpins.api_routes.voice.delete_voice_archive", refuse)
+
+    response = TestClient(app).request("DELETE", "/v1/voice-archive", json={"confirm": "DELETE VOICE ARCHIVE"})
+
+    assert response.status_code == 500
+    assert "storage root" not in response.text
+
+
 def test_public_build_disables_archive_but_keeps_ephemeral_transcription(isolated_db, monkeypatch):
     from fastapi.testclient import TestClient
 

@@ -121,6 +121,24 @@ def abandon_request(session: Session, *, user_id: str, record_id: str) -> None:
         session.commit()
 
 
+def purge_expired_records(session: Session, user_id: str, limit: int) -> int:
+    """Delete up to *limit* of one account's expired records, without committing.
+
+    An expired record is never replayed (a reused key treats it as absent), but
+    it keeps its encrypted response until something removes it.
+    """
+    expired = (
+        session.query(ApiIdempotencyRecord.id)
+        .filter(ApiIdempotencyRecord.user_id == user_id, ApiIdempotencyRecord.expires_at_utc < _utcnow())
+        .limit(max(1, limit))
+        .all()
+    )
+    ids = [row[0] for row in expired]
+    if ids:
+        session.query(ApiIdempotencyRecord).filter(ApiIdempotencyRecord.id.in_(ids)).delete(synchronize_session=False)
+    return len(ids)
+
+
 def _resolve_existing(
     session: Session,
     record: ApiIdempotencyRecord,

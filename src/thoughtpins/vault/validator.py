@@ -12,7 +12,7 @@ from thoughtpins.vault.bases import GENERATED_BASES, load_base, validate_base_pa
 from thoughtpins.vault.canvas import MEMORY_CANVAS_PATH, load_canvas_bytes, validate_canvas_payload
 from thoughtpins.vault.frontmatter import parse_obsidian_frontmatter
 from thoughtpins.vault.incremental import load_export_state
-from thoughtpins.vault.markdown import strip_fenced_blocks
+from thoughtpins.vault.markdown import WINDOWS_RESERVED_NAMES, strip_fenced_blocks
 
 REQUIRED_FIELDS = (
     "id",
@@ -83,16 +83,9 @@ TYPE_REQUIRED_SECTIONS = {
         "## Text Policy",
     ),
 }
-RESERVED_WINDOWS_NAMES = {
-    "CON",
-    "PRN",
-    "AUX",
-    "NUL",
-    *(f"COM{i}" for i in range(1, 10)),
-    *(f"LPT{i}" for i in range(1, 10)),
-}
 ILLEGAL_COMPONENT_CHARS = re.compile(r'[<>:"\\|?*\x00-\x1f]')
-WIKILINK_RE = re.compile(r"!?(?<!`)\[\[([^\]\n]+)\]\]")
+# `[` is excluded inside a link: allowing it made a run of `[` quadratic.
+WIKILINK_RE = re.compile(r"!?(?<!`)\[\[([^\[\]\n]+)\]\]")
 SECRET_PATTERNS = (
     re.compile(r"sk-(?:proj-)?[A-Za-z0-9_\-]{24,}"),
     re.compile(r"\b\d{8,}:[A-Za-z0-9_\-]{24,}\b"),
@@ -368,8 +361,8 @@ def _validate_path(rel: str, result: VaultValidationResult) -> None:
             result.findings.append(
                 VaultValidationFinding("error", rel, "path contains illegal Windows filename characters")
             )
-        stem = part.rsplit(".", 1)[0].upper()
-        if stem in RESERVED_WINDOWS_NAMES:
+        stem = part.split(".", 1)[0].rstrip().upper()
+        if stem in WINDOWS_RESERVED_NAMES:
             result.findings.append(
                 VaultValidationFinding("error", rel, f"path component uses reserved Windows name {stem}")
             )

@@ -31,13 +31,13 @@ from thoughtpins.llm.prompts import (
 )
 
 
-def extract_from_entry(raw_text: str, local_datetime: str) -> ExtractionResult:
-    """Run the LLM extraction pipeline on a raw journal entry."""
+def extract_from_entry(raw_text: str, local_datetime: str, *, document: bool = False) -> ExtractionResult:
+    """Run the LLM extraction pipeline on a raw journal entry, or on a saved source with ``document``."""
     llm = get_llm_client()
     schema_json = get_extraction_schema_json()
 
     system = EXTRACTION_SYSTEM_PROMPT
-    user = build_extraction_user_prompt(local_datetime, raw_text, schema_json)
+    user = build_extraction_user_prompt(local_datetime, raw_text, schema_json, document=document)
 
     logger.info("Running LLM extraction for {} chars of text", len(raw_text))
 
@@ -67,8 +67,8 @@ def extract_from_entry(raw_text: str, local_datetime: str) -> ExtractionResult:
         # Recover what we can -- validate each sub-list individually
         recovered = ExtractionResult(
             scene_analysis=_validate_model(raw_result.get("scene_analysis"), SceneAnalysis) or SceneAnalysis(),
-            entry_summary=raw_result.get("entry_summary", "Partial extraction"),
-            entry_type=raw_result.get("entry_type", "journal_entry"),
+            entry_summary=_text_or(raw_result.get("entry_summary"), "Partial extraction"),
+            entry_type=_text_or(raw_result.get("entry_type"), "journal_entry"),
             sensitivity_tags=_safe_list(raw_result.get("sensitivity_tags"), str),
         )
 
@@ -103,7 +103,7 @@ def extract_from_entry(raw_text: str, local_datetime: str) -> ExtractionResult:
             logger.info("Attempting paragraph-split extraction for {} chars", len(raw_text))
             paragraphs = [p.strip() for p in raw_text.split(".") if len(p.strip()) > 20]
             if len(paragraphs) >= 2:
-                merged = _paragraph_extract(llm, system, paragraphs, local_datetime, schema_json)
+                merged = _paragraph_extract(llm, system, paragraphs, local_datetime, schema_json, document=document)
                 if merged and len(merged.memories) > len(recovered.memories):
                     logger.info(
                         "Paragraph-split improved: {} memories (was {})", len(merged.memories), len(recovered.memories)
@@ -140,7 +140,9 @@ def _finalize_extraction(
     return recover_explicit_facts(durable, raw_text)
 
 
-def _paragraph_extract(llm, system: str, paragraphs: list[str], timestamp: str, schema_json: str):
+def _paragraph_extract(
+    llm, system: str, paragraphs: list[str], timestamp: str, schema_json: str, *, document: bool = False
+):
     """Extract from each paragraph separately and merge results."""
     all_entities = []
     all_events = []
@@ -159,7 +161,7 @@ def _paragraph_extract(llm, system: str, paragraphs: list[str], timestamp: str, 
 
     for para in paragraphs[:5]:  # Max 5 paragraphs to limit API calls
         try:
-            user = build_extraction_user_prompt(timestamp, para, schema_json)
+            user = build_extraction_user_prompt(timestamp, para, schema_json, document=document)
             raw = llm.extract_json(system, user, schema_json)
             result = ExtractionResult.model_validate(raw)
             all_entities.extend(result.entities)
@@ -251,8 +253,10 @@ def _dedupe_events(events):
     return result
 
 
-def _validate_items(items: Sequence[object], model_cls, label: str) -> list:
-    """Validate individual items, skipping invalid ones."""
+def _validate_items(items: object, model_cls, label: str) -> list:
+    """Validate individual items, skipping invalid ones; a null or non-list field is empty."""
+    if not isinstance(items, list):
+        return []
     valid = []
     for i, item in enumerate(items):
         if not isinstance(item, dict):
@@ -317,6 +321,11 @@ def _merge_scene_analyses(items: Sequence[SceneAnalysis]) -> SceneAnalysis:
         narrative_threads=_dedupe_values([thread for item in items for thread in item.narrative_threads]),
         unresolved_threads=_dedupe_values([thread for item in items for thread in item.unresolved_threads]),
     )
+
+
+def _text_or(value: object, default: str) -> str:
+    # The model sometimes sends null for a field it has nothing for.
+    return default if value is None else str(value)
 
 
 def _safe_list(val, _typ=str) -> list:

@@ -128,10 +128,18 @@ def main() -> int:
     ok &= step("workspace package hygiene", [py, "scripts/check_workspace_hygiene.py"], timeout=30)
     ok &= step("release dependency SBOM", [py, "scripts/generate_sbom.py"], timeout=180)
     ok &= step("domain readiness", [py, "scripts/check_domain_readiness.py"], timeout=30)
-    ok &= step("app store compliance", [py, "scripts/app_store_compliance_check.py"], timeout=30)
+    ok &= step(
+        "app store compliance",
+        [py, "scripts/app_store_compliance_check.py", "--require-fresh-policy-review"],
+        timeout=30,
+    )
     ok &= step("free initial release", [py, "scripts/check_free_launch.py"], timeout=30)
     ok &= step("app store approval tilt", [py, "scripts/check_app_store_approval_tilt.py"], timeout=30)
-    ok &= step("store submission packet", [py, "scripts/check_store_submission_packet.py"], timeout=30)
+    ok &= step(
+        "store submission packet",
+        [py, "scripts/check_store_submission_packet.py", "--require-fresh-policy-review"],
+        timeout=30,
+    )
     ok &= step("store readiness matrix", [py, "scripts/check_store_readiness_matrix.py", "--self-test"], timeout=30)
     ok &= step("review notes packet", [py, "scripts/check_review_notes_packet.py"], timeout=30)
     ok &= step("closed-beta deployment packet", [py, "scripts/check_deployment_packet.py"], timeout=30)

@@ -30,8 +30,17 @@ from thoughtpins.vault.importer import (
 
 VaultOperation = Literal["preview", "apply"]
 ACTIVE_STATUSES = {"uploading", "upload_ready", "queued", "running", "preview_ready", "cancel_requested"}
+# Waiting on the person rather than on the worker, so a new upload may replace it.
+IDLE_STATUSES = {"uploading", "upload_ready", "preview_ready"}
 TERMINAL_STATUSES = {"completed", "failed", "canceled", "expired"}
 MAX_CHUNK_BYTES = 512 * 1024
+# Staged chunks live in the shared database; one account never holds more than
+# one archive's worth of them.
+MAX_STAGED_BYTES = MAX_ARCHIVE_BYTES
+# An import first claimed this long ago is failed rather than re-queued. The
+# worker stops any one run after an hour, so by then a run that keeps dying
+# has had its retries; without a bound it was re-queued every 15 minutes forever.
+MAX_RUN_SECONDS = 2 * 3_600
 _STORAGE_KEY = re.compile(r"^[0-9a-f]{32}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="thoughtpins-vault-import")
@@ -63,8 +72,42 @@ def create_vault_import_session(
     if conflict_policy not in {"skip", "append"}:
         raise ValueError("Invalid vault conflict policy")
 
+    # Exclusive, unlike the shared lock other writes take: two creates at once
+    # must not both find no import in progress.
+    session.query(User.id).filter(User.id == user_id).with_for_update().first()
     lock_active_user_for_write(session, user_id)
     now = _utcnow()
+    # The web app knows an import only by an id in browser storage. Losing that
+    # id must not block imports until the old one expires, so a new upload
+    # replaces this account's idle one; only an import being processed refuses.
+    replaced_files: list[str] = []
+    idle_imports = (
+        session.query(VaultImportSession)
+        .filter(VaultImportSession.user_id == user_id, VaultImportSession.status.in_(IDLE_STATUSES))
+        .with_for_update()  # an Apply in another tab must not be cancelled under it
+    )
+    for idle in idle_imports:
+        idle.status = "canceled"
+        idle.progress_stage = "canceled"
+        idle.cancel_requested = True
+        idle.finished_at_utc = now
+        idle.updated_at_utc = now
+        transfer_storage.remove_chunks(session, user_id=user_id, transfer_id=idle.id)
+        replaced_files.append(idle.storage_key)
+    session.flush()
+    active = (
+        session.query(VaultImportSession.id)
+        .filter(
+            VaultImportSession.user_id == user_id,
+            VaultImportSession.status.in_(ACTIVE_STATUSES),
+            VaultImportSession.expires_at_utc > now,
+        )
+        .first()
+    )
+    if active is not None:
+        raise VaultTransferStateError("Another vault import is being processed. Wait for it to finish or cancel it.")
+    if transfer_storage.staged_bytes(session, user_id=user_id) + expected_bytes > MAX_STAGED_BYTES:
+        raise VaultTransferStateError("Earlier vault uploads are still being cleared. Try again later.")
     transfer = VaultImportSession(
         user_id=user_id,
         status="uploading",
@@ -85,6 +128,9 @@ def create_vault_import_session(
     )
     session.add(transfer)
     session.commit()
+    # Only once the replacement is committed: a refused create keeps them.
+    for storage_key in replaced_files:
+        _remove_archive(storage_key)
     session.refresh(transfer)
     return transfer
 
@@ -267,7 +313,8 @@ def _run_vault_import_session(transfer_id: str, tenant_user_id: str | None) -> N
             return
         transfer.status = "running"
         transfer.progress_stage = "opening"
-        transfer.started_at_utc = _utcnow()
+        # Kept across recovery re-queues, so it measures the whole operation.
+        transfer.started_at_utc = transfer.started_at_utc or _utcnow()
         transfer.updated_at_utc = _utcnow()
         session.commit()
 
@@ -349,10 +396,16 @@ def _run_vault_import_session(transfer_id: str, tenant_user_id: str | None) -> N
         if transfer is not None:
             transfer.status = "failed"
             transfer.progress_stage = "failed"
-            transfer.error = str(exc)[:500]
+            # Archive checks raise ValueError with messages written for people.
+            # Anything else can quote internals, so it is named, not quoted.
+            transfer.error = (
+                str(exc) if isinstance(exc, ValueError) else f"Vault import failed ({type(exc).__name__})."
+            )[:500]
             transfer.finished_at_utc = _utcnow()
             transfer.updated_at_utc = _utcnow()
             session.commit()
+            # A failed import cannot be resumed from its chunks.
+            _remove_transfer_archive(session, transfer)
     finally:
         session.close()
 
@@ -378,16 +431,35 @@ def _recover_vault_import_sessions_in_context(user_id: str | None, stale_after_s
         if user_id:
             query = query.filter(VaultImportSession.user_id == user_id)
         rows = query.limit(100).all()
+        requeued: list[VaultImportSession] = []
         for transfer in rows:
+            if transfer.status == "running" and _ran_too_long(transfer):
+                _fail_abandoned(session, transfer)
+                continue
             transfer.status = "queued"
             transfer.progress_stage = "queued"
             transfer.updated_at_utc = _utcnow()
+            requeued.append(transfer)
         session.commit()
-        for transfer in rows:
+        for transfer in requeued:
             enqueue_vault_import_session(transfer.id, user_id=transfer.user_id)
-        return len(rows)
+        return len(requeued)
     finally:
         session.close()
+
+
+def _ran_too_long(transfer: VaultImportSession) -> bool:
+    started = transfer.started_at_utc
+    return started is not None and _utcnow() - started > timedelta(seconds=MAX_RUN_SECONDS)
+
+
+def _fail_abandoned(session: Session, transfer: VaultImportSession) -> None:
+    transfer.status = "failed"
+    transfer.progress_stage = "failed"
+    transfer.error = "Vault import did not finish. Try a smaller archive."
+    transfer.finished_at_utc = _utcnow()
+    transfer.updated_at_utc = _utcnow()
+    _remove_transfer_archive(session, transfer)
 
 
 def cleanup_expired_vault_import_sessions(*, limit: int = 100) -> int:
@@ -545,6 +617,8 @@ def _iso(value: datetime | None) -> str | None:
 
 __all__ = [
     "MAX_CHUNK_BYTES",
+    "MAX_RUN_SECONDS",
+    "MAX_STAGED_BYTES",
     "VaultTransferStateError",
     "append_vault_import_chunk",
     "cancel_vault_import_session",

@@ -76,7 +76,8 @@ export class EncryptedDraftQueue {
     }
   }
 
-  async create(text: string, status: DraftStatus = "draft"): Promise<CaptureDraft> {
+  /** `id` lets a draft keep the message id of the save that failed, so syncing it cannot store it twice. */
+  async create(text: string, status: DraftStatus = "draft", id?: string): Promise<CaptureDraft> {
     if (!hasWebCrypto()) {
       throw new Error("Secure local drafts are not available in this browser.");
     }
@@ -93,7 +94,7 @@ export class EncryptedDraftQueue {
       }
       const now = this.now().toISOString();
       const draft: CaptureDraft = {
-        id: this.newId(),
+        id: id || this.newId(),
         text: normalized,
         status,
         createdAtUtc: now,

@@ -295,10 +295,7 @@ async def _cmd_confidential(update, context) -> None:
     sub = args[0].lower()
 
     if sub == "on":
-        start_confirmation(chat_id)
-        await update.message.reply_text(
-            "Enter the access code to use private memories in replies.\n_(Type the code directly - no command needed)_"
-        )
+        await update.message.reply_text(start_confirmation(chat_id))
 
     elif sub == "off":
         clear_confirmation(chat_id)
@@ -450,7 +447,8 @@ async def handle_conversation(update, text: str) -> None:
 
     try:
         response = await asyncio.to_thread(_generate)
-        await update.message.reply_text(response)
+        # A model reply can carry a link; Telegram would fetch its preview unclicked.
+        await update.message.reply_text(response, disable_web_page_preview=True)
 
     except Exception as e:
         logger.error("Conversation handler failed ({})", type(e).__name__)

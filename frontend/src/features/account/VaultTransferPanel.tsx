@@ -1,14 +1,16 @@
 import { FileUp, RotateCcw, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, api } from "../../api";
+import { ApiError, api, followSessionToken } from "../../api";
 import { KeyValue, PrimaryButton, SecondaryButton, StatusPill } from "../../components/ui";
+import { readLocal, writeLocal } from "../../core/storage";
 import type { VaultConflictPolicy, VaultImportSessionResponse } from "../../types";
 
 const CHUNK_BYTES = 512 * 1024;
 const MAX_VAULT_BYTES = 100 * 1024 * 1024;
 const STORAGE_KEY = "thoughtpins.vault_import_session.v1";
 const TERMINAL = new Set(["completed", "failed", "canceled", "expired"]);
+const RATE_LIMIT_WAIT_MS = 5_000;
 
 export function VaultTransferPanel({ token }: { token: string }) {
   const [transfer, setTransfer] = useState<VaultImportSessionResponse | null>(null);
@@ -18,7 +20,7 @@ export function VaultTransferPanel({ token }: { token: string }) {
   const controller = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    const transferId = localStorage.getItem(STORAGE_KEY);
+    const transferId = readLocal(STORAGE_KEY);
     if (!transferId) return undefined;
     const restoreController = new AbortController();
     void api.vaultImportSession(token, transferId, restoreController.signal)
@@ -26,12 +28,14 @@ export function VaultTransferPanel({ token }: { token: string }) {
         setTransfer(restored);
         setConflictPolicy(restored.conflict_policy);
         if (["completed", "canceled", "expired", "failed"].includes(restored.status)) {
-          localStorage.removeItem(STORAGE_KEY);
+          writeLocal(STORAGE_KEY, null);
         }
       })
       .catch((reason) => {
-        if (!(reason instanceof DOMException && reason.name === "AbortError")) {
-          localStorage.removeItem(STORAGE_KEY);
+        // Only a server that no longer knows the import ends it here; a network
+        // blip must not lose the one id this browser has for it.
+        if (reason instanceof ApiError && reason.status === 404) {
+          writeLocal(STORAGE_KEY, null);
         }
       });
     return () => restoreController.abort();
@@ -41,11 +45,7 @@ export function VaultTransferPanel({ token }: { token: string }) {
 
   const remember = useCallback((next: VaultImportSessionResponse) => {
     setTransfer(next);
-    if (["completed", "canceled", "expired", "failed"].includes(next.status)) {
-      localStorage.removeItem(STORAGE_KEY);
-    } else {
-      localStorage.setItem(STORAGE_KEY, next.id);
-    }
+    writeLocal(STORAGE_KEY, ["completed", "canceled", "expired", "failed"].includes(next.status) ? null : next.id);
     return next;
   }, []);
 
@@ -53,10 +53,11 @@ export function VaultTransferPanel({ token }: { token: string }) {
     transferId: string,
     targets: Set<string>,
     signal: AbortSignal,
+    liveToken: () => string,
   ) => {
     const deadline = Date.now() + 30 * 60 * 1000;
     while (Date.now() < deadline) {
-      const current = remember(await api.vaultImportSession(token, transferId, signal));
+      const current = remember(await patiently(() => api.vaultImportSession(liveToken(), transferId, signal), signal));
       if (targets.has(current.status)) return current;
       if (TERMINAL.has(current.status)) {
         throw new Error(current.error || `Vault import ended with status ${current.status}`);
@@ -64,7 +65,7 @@ export function VaultTransferPanel({ token }: { token: string }) {
       await delay(700, signal);
     }
     throw new Error("Vault processing is still running. You can safely return to this page later.");
-  }, [remember, token]);
+  }, [remember]);
 
   const beginUpload = async (file: File | null) => {
     if (!file || busy) return;
@@ -80,6 +81,8 @@ export function VaultTransferPanel({ token }: { token: string }) {
     controller.current?.abort();
     const nextController = new AbortController();
     controller.current = nextController;
+    // An upload and its processing can outlast the access token it started with.
+    const liveToken = followSessionToken(token);
     setBusy(true);
     setError("");
     try {
@@ -91,10 +94,10 @@ export function VaultTransferPanel({ token }: { token: string }) {
         || current.expected_bytes !== file.size
       ) {
         if (current && !TERMINAL.has(current.status)) {
-          await api.cancelVaultImport(token, current.id).catch(() => undefined);
+          await api.cancelVaultImport(liveToken(), current.id).catch(() => undefined);
         }
         current = remember(await api.createVaultImportUpload(
-          token,
+          liveToken(),
           file,
           "auto",
           conflictPolicy,
@@ -104,23 +107,25 @@ export function VaultTransferPanel({ token }: { token: string }) {
       let offset = current.received_bytes;
       while (offset < file.size) {
         const chunk = file.slice(offset, Math.min(file.size, offset + CHUNK_BYTES));
-        current = remember(await api.appendVaultImportChunk(
-          token,
-          current.id,
-          offset,
+        const transferId = current.id;
+        const chunkOffset = offset;
+        current = remember(await patiently(() => api.appendVaultImportChunk(
+          liveToken(),
+          transferId,
+          chunkOffset,
           chunk,
           nextController.signal,
-        ));
+        ), nextController.signal));
         offset = current.received_bytes;
       }
       current = remember(await api.previewVaultImport(
-        token,
+        liveToken(),
         current.id,
         conflictPolicy,
         nextController.signal,
       ));
       if (current.status !== "preview_ready") {
-        await waitFor(current.id, new Set(["preview_ready"]), nextController.signal);
+        await waitFor(current.id, new Set(["preview_ready"]), nextController.signal, liveToken);
       }
     } catch (reason) {
       if (!(reason instanceof DOMException && reason.name === "AbortError")) {
@@ -136,16 +141,17 @@ export function VaultTransferPanel({ token }: { token: string }) {
     controller.current?.abort();
     const nextController = new AbortController();
     controller.current = nextController;
+    const liveToken = followSessionToken(token);
     setBusy(true);
     setError("");
     try {
       const queued = remember(await api.applyVaultImport(
-        token,
+        liveToken(),
         transfer.id,
         conflictPolicy,
         nextController.signal,
       ));
-      await waitFor(queued.id, new Set(["completed"]), nextController.signal);
+      await waitFor(queued.id, new Set(["completed"]), nextController.signal, liveToken);
     } catch (reason) {
       if (!(reason instanceof DOMException && reason.name === "AbortError")) {
         setError(errorMessage(reason));
@@ -241,13 +247,26 @@ export function VaultTransferPanel({ token }: { token: string }) {
           <SecondaryButton onClick={cancelImport}><X size={16} /> {transfer.status === "preview_ready" ? "Discard" : "Cancel"}</SecondaryButton>
         )}
         {transfer && TERMINAL.has(transfer.status) && (
-          <SecondaryButton onClick={() => { setTransfer(null); setError(""); localStorage.removeItem(STORAGE_KEY); }}>
+          <SecondaryButton onClick={() => { setTransfer(null); setError(""); writeLocal(STORAGE_KEY, null); }}>
             <RotateCcw size={16} /> New import
           </SecondaryButton>
         )}
       </div>
     </div>
   );
+}
+
+// A large vault sends more chunks than the per-minute upload allowance. Waiting
+// for the allowance lets the import carry on instead of stopping with an error.
+async function patiently<T>(call: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  for (;;) {
+    try {
+      return await call();
+    } catch (reason) {
+      if (!(reason instanceof ApiError && reason.status === 429)) throw reason;
+      await delay((reason.retryAfterSeconds ?? RATE_LIMIT_WAIT_MS / 1000) * 1000, signal);
+    }
+  }
 }
 
 function delay(milliseconds: number, signal: AbortSignal) {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, configureApiSession, type ApiSession } from "./api";
-import { AIConsentScreen } from "./app/AIConsentScreen";
+import { AIConsentScreen, ConsentCheckRetryScreen } from "./app/AIConsentScreen";
 import { AppShell } from "./app/AppShell";
 import { AuthScreen } from "./app/AuthScreen";
 import { InviteScreen } from "./app/InviteScreen";
@@ -8,6 +8,7 @@ import type { GlobalComposeMode, Notice, View } from "./app/types";
 import { messageFromError } from "./app/types";
 import { LoadingScreen } from "./components/ui";
 import { usePointerLight } from "./components/usePointerLight";
+import { readLocal, writeLocal } from "./core/storage";
 import { AccountView } from "./features/account/AccountView";
 import { CaptureView } from "./features/capture/CaptureView";
 import { ChatView } from "./features/chat/ChatView";
@@ -25,7 +26,7 @@ const SESSION_KEY = "thoughtpins.session.v1";
 
 function loadSession(): ApiSession | null {
   try {
-    const raw = localStorage.getItem(SESSION_KEY);
+    const raw = readLocal(SESSION_KEY);
     return raw ? (JSON.parse(raw) as ApiSession) : null;
   } catch {
     return null;
@@ -33,11 +34,7 @@ function loadSession(): ApiSession | null {
 }
 
 function saveSession(session: ApiSession | null) {
-  if (!session) {
-    localStorage.removeItem(SESSION_KEY);
-    return;
-  }
-  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  writeLocal(SESSION_KEY, session ? JSON.stringify(session) : null);
 }
 
 export default function App() {
@@ -50,7 +47,8 @@ export default function App() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
   const [composePending, setComposePending] = useState<GlobalComposeMode | null>(null);
-  const [aiConsentState, setAiConsentState] = useState<"loading" | "required" | "accepted">("loading");
+  const [aiConsentState, setAiConsentState] = useState<"loading" | "required" | "accepted" | "unavailable">("loading");
+  const [consentAttempt, setConsentAttempt] = useState(0);
   const [invite, setInvite] = useState<InviteStatusResponse | null>(null);
   const [inviteState, setInviteState] = useState<"loading" | "resolved">("loading");
   // Bumped by a sign-in or sign-out, not by a token renewal: the checks keyed on
@@ -94,7 +92,7 @@ export default function App() {
   }, [session]);
 
   useEffect(() => {
-    configureApiSession({ get: () => sessionRef.current, set: renewSession });
+    configureApiSession({ get: () => sessionRef.current, set: renewSession, stored: loadSession });
     return () => configureApiSession(null);
   }, [renewSession]);
 
@@ -172,10 +170,12 @@ export default function App() {
       .catch((error) => {
         if (!mounted) return;
         setNotice(messageFromError(error));
-        setAiConsentState("required");
+        // Offline, a 5xx or a 429 says nothing about consent. Asking again
+        // would put people who already agreed back in front of the agreement.
+        setAiConsentState("unavailable");
       });
     return () => { mounted = false; };
-  }, [configLoaded, legalVersion, localMode, hasSession, sessionEpoch]);
+  }, [configLoaded, legalVersion, localMode, hasSession, sessionEpoch, consentAttempt]);
 
   // Private launch. Asked for on its own rather than folded into /v1/me so the
   // answer is never cached alongside identity, and so redeeming a code updates
@@ -209,16 +209,24 @@ export default function App() {
     if (result) setAiConsentState("accepted");
   };
 
+  // A failed quick note goes back into the composer. Sending it again reuses
+  // its message id, so a save that reached the server is not stored twice.
+  const composeAttempt = useRef<{ mode: GlobalComposeMode; body: string; messageId: string } | null>(null);
+
   const handleGlobalCompose = useCallback(async (body: string, mode: GlobalComposeMode): Promise<boolean> => {
     if (maintenanceMessage) {
       setNotice({ tone: "warn", text: maintenanceMessage });
       setView("chat");
       return false;
     }
+    const previous = composeAttempt.current;
+    const messageId = previous?.mode === mode && previous.body === body ? previous.messageId : crypto.randomUUID();
+    composeAttempt.current = { mode, body, messageId };
     setComposePending(mode);
     try {
       if (mode === "journal") {
-        const result = await run(() => api.ingest(token, body), "Entry saved");
+        const result = await run(() => api.ingest(token, body, null, messageId), "Entry saved");
+        if (result) composeAttempt.current = null;
         if (result?.job_id) setView("jobs");
         else if (result) setView("entries");
         return Boolean(result);
@@ -226,8 +234,12 @@ export default function App() {
       const result = await run(() => api.chat(token, {
         text: body,
         conversation_id: "main",
+        message_id: messageId,
       }), "Sent");
-      if (result) setView("chat");
+      if (result) {
+        composeAttempt.current = null;
+        setView("chat");
+      }
       return Boolean(result);
     } finally {
       setComposePending(null);
@@ -237,6 +249,9 @@ export default function App() {
   if (!configLoaded) return <LoadingScreen />;
   if (!canUseApp) return <AuthScreen clientConfig={clientConfig} setSession={setSession} notice={notice} setNotice={setNotice} />;
   if (!localMode && aiConsentState === "loading") return <LoadingScreen />;
+  if (!localMode && aiConsentState === "unavailable") {
+    return <ConsentCheckRetryScreen onRetry={() => { setNotice(null); setConsentAttempt((attempt) => attempt + 1); }} onSignOut={logout} notice={notice} clearNotice={() => setNotice(null)} />;
+  }
   if (!localMode && aiConsentState === "required") {
     return <AIConsentScreen clientConfig={clientConfig} busy={busy} onAccept={acceptAIProcessing} onSignOut={logout} notice={notice} clearNotice={() => setNotice(null)} />;
   }

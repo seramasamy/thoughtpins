@@ -13,7 +13,7 @@ from sqlalchemy import and_, or_
 from thoughtpins.audit import record_audit_event
 from thoughtpins.config import config
 from thoughtpins.crypto import maybe_decrypt_text
-from thoughtpins.data_lifecycle import release_entry_references
+from thoughtpins.data_lifecycle import delete_entry_and_derived_data
 from thoughtpins.db import IngestionJob, RawEntry
 from thoughtpins.importance import set_entry_importance
 from thoughtpins.ingestion.pipeline import process_message
@@ -25,9 +25,9 @@ from thoughtpins.jobs import (
     get_or_create_ingestion_job,
 )
 from thoughtpins.memory.salience_store import entity_ids_for_entry, refresh_entity_salience
+from thoughtpins.memory.vector_refresh import refresh_vectors_after_removed_memories
 from thoughtpins.pagination import decode_cursor, encode_cursor
 from thoughtpins.store import get_session
-from thoughtpins.voice_archive import delete_voice_assets_for_entry
 
 
 class IngestRequest(BaseModel):
@@ -215,9 +215,11 @@ def create_entries_router(
         try:
             if config.PROCESS_ENTRIES_ASYNC:
                 dedup_key = f"api:{req.message_id}" if req.message_id else None
-                metadata: dict[str, object] = (
-                    {"user_importance": req.user_importance} if req.user_importance is not None else {}
-                )
+                # A note saved to the journal is stored as written; the message
+                # classifier is for chat turns, and it reads some notes as questions.
+                metadata: dict[str, object] = {"force_journal": True}
+                if req.user_importance is not None:
+                    metadata["user_importance"] = req.user_importance
                 if dedup_key:
                     metadata["dedup_key"] = dedup_key
                 job, created = get_or_create_ingestion_job(
@@ -249,6 +251,7 @@ def create_entries_router(
                 telegram_chat_id="",
                 author_user_id=user_id,
                 user_importance=req.user_importance,
+                force_journal=True,
             )
             if result["type"] == "duplicate":
                 record_audit_event(
@@ -311,9 +314,9 @@ def create_entries_router(
         session = get_session()
         try:
             dedup_key = f"api:{req.message_id}" if req.message_id else None
-            metadata: dict[str, object] = (
-                {"user_importance": req.user_importance} if req.user_importance is not None else {}
-            )
+            metadata: dict[str, object] = {"force_journal": True}
+            if req.user_importance is not None:
+                metadata["user_importance"] = req.user_importance
             if dedup_key:
                 metadata["dedup_key"] = dedup_key
             job, created = get_or_create_ingestion_job(
@@ -350,7 +353,7 @@ def create_entries_router(
 
     @router.get("/v1/jobs", response_model=JobsPageResponse)
     def list_jobs(
-        page: int = Query(1, ge=1),
+        page: int = Query(1, ge=1, le=100_000),
         limit: int = Query(50, ge=1, le=200),
         status: str | None = Query(
             None,
@@ -448,7 +451,7 @@ def create_entries_router(
 
     @router.get("/v1/entries", response_model=EntriesPageResponse)
     def list_entries(
-        page: int = Query(1, ge=1),
+        page: int = Query(1, ge=1, le=100_000),
         limit: int = Query(50, ge=1, le=200),
         include_private: bool = Query(False),
         cursor: str | None = Query(None, max_length=1024),
@@ -591,11 +594,8 @@ def create_entries_router(
             )
             if not entry:
                 raise HTTPException(status_code=404, detail="Entry not found")
-            memory_ids = [memory.id for memory in entry.memories]
             affected_entity_ids = entity_ids_for_entry(session, entry.id)
-            delete_voice_assets_for_entry(session, user_id=user_id, raw_entry_id=entry.id)
-            release_entry_references(session, user_id=user_id, entry_id=entry.id)
-            session.delete(entry)
+            memory_ids, restored = delete_entry_and_derived_data(session, entry, user_id=user_id)
             session.flush()
             refresh_entity_salience(
                 session,
@@ -603,13 +603,7 @@ def create_entries_router(
                 entity_ids=affected_entity_ids,
             )
             session.commit()
-            if memory_ids:
-                try:
-                    from thoughtpins.memory.vector_store import get_vector_store
-
-                    get_vector_store().delete(memory_ids)
-                except Exception as e:
-                    logger.warning("Vector cleanup failed for entry {} ({})", entry_id, type(e).__name__)
+            refresh_vectors_after_removed_memories(memory_ids, restored, entry_id)
             record_audit_event(session, user_id=user_id, action="entry.deleted", metadata={"entry_id": entry_id})
             return {"status": "deleted", "entry_id": entry_id}
         finally:

@@ -237,33 +237,20 @@ class OpenAICompatibleLLMClient:
         return {"entry_summary": "Extraction failed", "entry_type": "journal_entry"}
 
     def embed(self, texts: list[str], model: str | None = None) -> list[list[float]]:
-        """Get embeddings from the configured OpenAI-compatible endpoint when available."""
+        """Get embeddings from the configured OpenAI-compatible endpoint.
+
+        A failed call raises. It used to return hashes of the text in place of
+        vectors, which were stored as if real: the repair sweep then counted
+        those memories as indexed, and search ranked arbitrary ones as matches.
+        """
         requested_model = model or config.LLM_MODEL
         ensure_budget_available(get_current_tenant_id())
-        try:
-            response = self._client.embeddings.create(
-                model=requested_model,
-                input=texts,
-            )
-        except Exception as e:
-            logger.debug("LLM embedding API failed ({}), using fallback", _redact_runtime_identifiers(str(e))[:200])
-            # The local hash fallback costs nothing, so it is deliberately unmetered.
-            return self._fallback_embed(texts)
+        response = self._client.embeddings.create(
+            model=requested_model,
+            input=texts,
+        )
         _record_provider_usage(response, operation="embedding", requested_model=requested_model)
         return [d.embedding for d in response.data]
-
-    def _fallback_embed(self, texts: list[str]) -> list[list[float]]:
-        """Simple hash-based fallback when embedding API is unavailable."""
-        import hashlib
-
-        vectors = []
-        for text in texts:
-            h = hashlib.sha256(text.encode()).digest()
-            vec = [(b / 255.0) * 2 - 1 for b in h[:256]]
-            if len(vec) < 256:
-                vec.extend([0.0] * (256 - len(vec)))
-            vectors.append(vec[:256])
-        return vectors
 
 
 def _redact_runtime_identifiers(message: str) -> str:

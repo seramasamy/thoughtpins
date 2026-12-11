@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from thoughtpins.config import config
@@ -76,6 +77,16 @@ def has_chunks(session: Session, *, user_id: str, transfer_id: str) -> bool:
         .first()
         is not None
     )
+
+
+def staged_bytes(session: Session, *, user_id: str) -> int:
+    """Bytes this account holds in staged chunks, across all of its uploads."""
+    total = (
+        session.query(func.coalesce(func.sum(VaultImportChunk.byte_size), 0))
+        .filter(VaultImportChunk.user_id == user_id)
+        .scalar()
+    )
+    return int(total or 0)
 
 
 def remove_chunks(session: Session, *, user_id: str, transfer_id: str) -> None:

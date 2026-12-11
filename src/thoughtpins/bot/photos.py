@@ -10,16 +10,25 @@ from loguru import logger
 from thoughtpins.bot.commands import _e, _process_and_reply, ingest_library_message
 from thoughtpins.bot.utils import telegram_user_id
 from thoughtpins.media import extract_document_text, extract_image_text, save_media_attachment
+from thoughtpins.media.attachments import AttachmentStorageFull
 from thoughtpins.store import get_session
 from thoughtpins.users import lock_active_user_for_write
 
 
-def _save_attachment(update, content: bytes, *, category: str, filename: str) -> None:
+def _save_attachment(update, content: bytes, *, category: str, filename: str) -> bool:
+    """Keep the original; False when the account's allowance for originals is used up."""
     with get_session() as session:
         user_id = telegram_user_id(update, session)
         lock_active_user_for_write(session, user_id)
-        save_media_attachment(content, category=category, filename=filename, user_id=user_id, session=session)
+        try:
+            save_media_attachment(content, category=category, filename=filename, user_id=user_id, session=session)
+        except AttachmentStorageFull:
+            # As with app uploads, the text is still read and saved; only the
+            # original is not kept once the account's allowance is used up.
+            logger.info("Telegram original not kept: the account's attachment storage is full")
+            return False
         session.commit()
+        return True
 
 
 async def handle_photo_message(update, context):
@@ -34,7 +43,7 @@ async def handle_photo_message(update, context):
     try:
         photo_file = await context.bot.get_file(photo.file_id)
         img_bytes = bytes(await photo_file.download_as_bytearray())
-        _save_attachment(update, img_bytes, category="photos", filename=f"telegram_{photo.file_id}.jpg")
+        kept = _save_attachment(update, img_bytes, category="photos", filename=f"telegram_{photo.file_id}.jpg")
         # OCR is CPU-bound; on the event loop it would stall every other chat.
         extracted_text = await asyncio.to_thread(_ocr_extract, img_bytes)
 
@@ -42,7 +51,8 @@ async def handle_photo_message(update, context):
             extracted_text = f"{caption}\n\n{extracted_text}" if extracted_text else caption
 
         if not extracted_text or len(extracted_text.strip()) < 3:
-            await status_msg.edit_text(f"{e('Info')} No text detected in this image. Saved to vault.")
+            stored = "Saved to vault." if kept else "This account's storage for originals is full, so it was not kept."
+            await status_msg.edit_text(f"{e('Info')} No text detected in this image. {stored}")
             return
 
         await status_msg.edit_text(

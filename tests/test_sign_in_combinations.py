@@ -97,8 +97,14 @@ def test_password_account_can_also_sign_in_by_code(client, magic_link_enabled, i
 
 
 def test_every_method_reaches_the_same_account_row(client, magic_link_enabled, issued):
-    """Three sign-in methods must not create three accounts."""
+    """Three sign-in methods must not create three accounts.
+
+    The first proof of the inbox also ends the password registration's sessions,
+    since nobody proved the address when that password was set (see
+    test_account_claim.py).
+    """
     password_token = _register_with_password(client, "same@example.com")
+    password_id = client.get("/v1/me", headers=_auth(password_token)).json()["id"]
     code_token = _sign_in_by_code(client, issued, "same@example.com")
 
     assert client.post("/v1/auth/magic-link/request", json={"email": "same@example.com"}).status_code == 200
@@ -106,10 +112,9 @@ def test_every_method_reaches_the_same_account_row(client, magic_link_enabled, i
     assert link_response.status_code == 200, link_response.text
     link_token = link_response.json()["access_token"]
 
-    ids = {
-        client.get("/v1/me", headers=_auth(token)).json()["id"] for token in (password_token, code_token, link_token)
-    }
-    assert len(ids) == 1
+    ids = {client.get("/v1/me", headers=_auth(token)).json()["id"] for token in (code_token, link_token)}
+    assert ids == {password_id}
+    assert client.get("/v1/me", headers=_auth(password_token)).status_code == 401
 
 
 def test_oauth_account_can_also_sign_in_by_code(client, magic_link_enabled, issued, monkeypatch):

@@ -118,6 +118,7 @@ def import_obsidian_vault(
     enqueue_jobs: bool = True,
     progress_callback: ProgressCallback | None = None,
     cancel_check: CancelCheck | None = None,
+    max_note_bytes: int | None = None,
 ) -> VaultImportResult:
     """Import Markdown notes from a user-provided Obsidian vault ZIP.
 
@@ -132,7 +133,7 @@ def import_obsidian_vault(
         dry_run=dry_run,
         archive_sha256=hashlib.sha256(archive).hexdigest(),
     )
-    package = read_vault_archive(archive, lambda message: _warn(result, message))
+    package = read_vault_archive(archive, lambda message: _warn(result, message), max_note_bytes=max_note_bytes)
     _record_package_metadata(result, package)
     notes = package.notes
     result.files_discovered = package.files_discovered
@@ -484,11 +485,18 @@ def _note_text(note: VaultNote, *, kind: str, thoughtpins_export: bool) -> str:
 
 
 def _section_fence(markdown: str, heading: str) -> str | None:
-    pattern = re.compile(
-        rf"(?ms)^##\s+{re.escape(heading)}\s*\n\s*```[^\n]*\n(.*?)\n```(?:\s*$|\s*\n)",
-    )
-    match = pattern.search(markdown)
-    return match.group(1) if match else None
+    # A heading search, then str.find for the closing fence: one regex with a lazy
+    # body backtracked quadratically on a note repeating the heading unclosed.
+    opening = re.compile(rf"(?m)^##[^\S\n]+{re.escape(heading)}[^\S\n]*\n\s*```[^\n]*\n").search(markdown)
+    if opening is None:
+        return None
+    close = markdown.find("\n```", opening.end())
+    while close != -1:
+        line_end = markdown.find("\n", close + 4)
+        if not markdown[close + 4 : len(markdown) if line_end == -1 else line_end].strip():
+            return markdown[opening.end() : close]
+        close = markdown.find("\n```", close + 1)
+    return None
 
 
 def _note_datetime_utc(note: VaultNote) -> datetime:
@@ -611,7 +619,8 @@ def _ingest_library_note(
 
 
 def _source_value(markdown: str, label: str) -> str | None:
-    match = re.search(rf"(?mi)^-\s*{re.escape(label)}:\s*(.+?)\s*$", markdown)
+    # On the label's own line: `(.+?)\s*$` backtracked quadratically on spaces.
+    match = re.search(rf"(?mi)^-[^\S\n]*{re.escape(label)}:[^\S\n]*(\S[^\n]*)", markdown)
     return match.group(1).strip()[:4_000] if match else None
 
 

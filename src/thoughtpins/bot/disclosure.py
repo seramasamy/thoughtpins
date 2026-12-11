@@ -58,8 +58,12 @@ def save_state():
 
 
 def is_disclosure_mode(chat_id: str) -> bool:
-    """Check if disclosure mode is active for a chat."""
-    return _disclosure_state.get(chat_id, False)
+    """Check if disclosure mode is active for a chat.
+
+    Off whenever the server keeps private entries away from the model: the
+    stored state can predate that setting, and the web API refuses the same.
+    """
+    return config.PRIVATE_ALLOW_LLM and _disclosure_state.get(chat_id, False)
 
 
 def set_disclosure_mode(chat_id: str, enabled: bool):
@@ -72,6 +76,9 @@ def set_disclosure_mode(chat_id: str, enabled: bool):
 
 def try_enable(chat_id: str, code: str) -> bool:
     """Try to enable disclosure mode with a code. Returns True if successful."""
+    if not config.PRIVATE_ALLOW_LLM:
+        logger.warning("Confidential mode requested but PRIVATE_ALLOW_LLM is off")
+        return False
     expected = config.CONFIDENTIAL_ACCESS_CODE.strip() or config.FOUNDER_ACCESS_CODE.strip()
     if not expected:
         logger.warning("Confidential mode requested but no access code is configured")
@@ -90,9 +97,13 @@ def is_pending_confirmation(chat_id: str) -> bool:
     return chat_id in _pending_confirmation
 
 
-def start_confirmation(chat_id: str):
-    """Mark chat as awaiting disclosure code."""
+def start_confirmation(chat_id: str) -> str:
+    """Mark chat as awaiting disclosure code, and return the prompt to send."""
+    if not config.PRIVATE_ALLOW_LLM:
+        # Asking for a code that cannot work would end in "Incorrect code".
+        return "Private recall is unavailable: this server keeps private entries away from the AI model."
     _pending_confirmation.add(chat_id)
+    return "Enter the access code to use private memories in replies.\n_(Type the code directly - no command needed)_"
 
 
 def clear_confirmation(chat_id: str):

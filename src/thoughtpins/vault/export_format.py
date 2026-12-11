@@ -108,8 +108,12 @@ def _entry_time_label(entry: RawEntry) -> str:
     return time_label
 
 
-_TITLE_WIKILINK_RE = re.compile(r"\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]")
+# `[` is excluded inside a link: allowing it made a run of `[` quadratic, and a
+# long one froze the export.
+_TITLE_WIKILINK_RE = re.compile(r"\[\[([^\[\]|\n]+)(?:\|([^\[\]\n]+))?\]\]")
 _TITLE_HEADING_RE = re.compile(r"(?m)^[ \t]*#{1,6}[ \t]*")
+# A title keeps ten words, so only the start of an entry is ever read.
+_TITLE_SCAN_CHARS = 4_000
 
 
 def _entry_title(entry: RawEntry) -> str:
@@ -121,7 +125,7 @@ def _entry_title(entry: RawEntry) -> str:
     Obsidian offers to create the missing note. A leading heading marker is the
     same kind of leak, rendering as "# #" once the exporter adds its own.
     """
-    text = maybe_decrypt_text(entry.raw_text)
+    text = maybe_decrypt_text(entry.raw_text)[:_TITLE_SCAN_CHARS]
     unlinked = _TITLE_WIKILINK_RE.sub(lambda match: (match.group(2) or match.group(1)).strip(), text)
     plain = _TITLE_HEADING_RE.sub("", unlinked)
     first = " ".join(plain.replace("\n", " ").split()[:10])

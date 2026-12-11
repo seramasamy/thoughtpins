@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from datetime import date, datetime
 from typing import Any
@@ -14,7 +15,9 @@ MAX_PROPERTY_KEYS = 128
 MAX_COLLECTION_ITEMS = 512
 MAX_PROPERTY_NODES = 10_000
 MAX_SCALAR_CHARS = 10_000
-WIKILINK_RE = re.compile(r"\[\[([^\]\n]{1,500})\]\]")
+# `[` is excluded inside a link, so a note that is one long run of `[` is
+# scanned once rather than 500 characters at every position.
+WIKILINK_RE = re.compile(r"\[\[([^\[\]\n]{1,500})\]\]")
 
 
 def parse_obsidian_frontmatter(markdown: str) -> tuple[dict[str, Any], str]:
@@ -33,6 +36,10 @@ def parse_obsidian_frontmatter(markdown: str) -> tuple[dict[str, Any], str]:
         loaded = yaml.safe_load(raw)
     except yaml.YAMLError as exc:
         raise ValueError("YAML frontmatter is invalid") from exc
+    except RecursionError as exc:
+        # The YAML composer recurses per level; deep nesting must fail this
+        # note, not the whole import.
+        raise ValueError(f"YAML frontmatter exceeds nesting depth {MAX_PROPERTY_DEPTH}") from exc
     if loaded is None:
         loaded = {}
     if not isinstance(loaded, dict):
@@ -114,6 +121,9 @@ def _normalize_value(
 
     if isinstance(value, datetime | date):
         return value.isoformat()
+    if isinstance(value, float) and not math.isfinite(value):
+        # YAML's .nan and .inf have no JSON form; the database refused the note.
+        return str(value)
     if value is None or isinstance(value, bool | int | float):
         return value
     text = str(value)

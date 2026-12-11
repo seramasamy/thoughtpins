@@ -94,3 +94,23 @@ def test_simultaneous_refresh_rotation_has_exactly_one_winner(isolated_db, monke
         outcomes = list(executor.map(lambda _: rotate(), range(2)))
 
     assert sum(outcome is not None for outcome in outcomes) == 1
+
+
+def test_a_sessions_ip_is_the_one_the_edge_proxy_saw_not_a_forged_one(isolated_db) -> None:
+    """The proxy appends the address it saw; anything to its left is sender-written."""
+    from thoughtpins.api import app
+    from thoughtpins.db import AuthSession
+    from thoughtpins.store import get_session
+
+    client = TestClient(app)
+    password = "Test-password-42!"
+    assert client.post("/v1/auth/register", json={"email": "ip@example.com", "password": password}).status_code == 200
+    login = client.post(
+        "/v1/auth/login",
+        json={"identifier": "ip@example.com", "password": password},
+        headers={"X-Forwarded-For": "6.6.6.6, 203.0.113.9"},
+    )
+    assert login.status_code == 200
+
+    with get_session() as session:
+        assert [row.ip_address for row in session.query(AuthSession)] == ["203.0.113.9"]

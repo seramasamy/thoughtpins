@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -10,6 +11,7 @@ from loguru import logger
 from thoughtpins.config import config
 from thoughtpins.memory.embeddings import DedicatedEncoder, EmbeddingUnavailable, validate_vectors
 from thoughtpins.memory.embeddings import embed_openai as _embed_openai
+from thoughtpins.memory.qdrant_local import _close_qdrant_backend, _prepare_qdrant_sqlite_thread_setting
 from thoughtpins.memory.qdrant_schema import ensure_remote_tenant_index
 from thoughtpins.memory.vector_values import (
     _cosine_sim,
@@ -67,12 +69,12 @@ class VectorStore:
         provider = getattr(config, "EMBEDDING_PROVIDER", "llm")
 
         if provider == "llm":
-            # Some OpenAI-compatible chat deployments do not expose embeddings; the
-            # local fallback in the LLM client is 256-dimensional and is the safe
-            # default until the first real vector confirms otherwise.
+            # The size is assumed until the first real vector confirms it. A
+            # deployment without an embeddings endpoint fails each call, and the
+            # repair sweep retries later; no stand-in vector is stored.
             self._embedding_model = "llm_api"
             self._dimension = 256
-            logger.info("Using configured LLM embeddings (fallback-capable, dim={})", self._dimension)
+            logger.info("Using configured LLM embeddings (dim={} until the first vector)", self._dimension)
             return
 
         if provider in {"openai", "local"}:
@@ -634,67 +636,40 @@ def _owner_filter(user_id: str) -> Any:
     return Filter(must=[FieldCondition(key="user_id", match=MatchValue(value=user_id))])
 
 
-def _prepare_qdrant_sqlite_thread_setting() -> None:
-    """Avoid qdrant-client's local sqlite probe leaving an unclosed temp connection."""
-    try:
-        from qdrant_client.local.persistence import CollectionPersistence
-    except Exception:
-        return
-    if CollectionPersistence.CHECK_SAME_THREAD is not None:
-        return
-
-    import sqlite3
-
-    tmp_conn = sqlite3.connect(":memory:")
-    try:
-        threadsafe = tmp_conn.execute(
-            "select * from pragma_compile_options where compile_options like 'THREADSAFE=%'"
-        ).fetchone()[0]
-    finally:
-        tmp_conn.close()
-    CollectionPersistence.CHECK_SAME_THREAD = threadsafe != "THREADSAFE=1"
-
-
-def _close_qdrant_backend(backend: object | None) -> None:
-    """Close Qdrant local storage and drop sqlite-backed collection references."""
-    if backend is None or isinstance(backend, str):
-        return
-    try:
-        if hasattr(backend, "close"):
-            backend.close()
-        local_client = getattr(backend, "_client", None)
-        collections = getattr(local_client, "collections", None)
-        if isinstance(collections, dict):
-            collections.clear()
-    except Exception:
-        logger.debug("Qdrant backend close failed", exc_info=True)
-
-
 # Singleton
 import threading
 
 _vector_store: Optional[VectorStore] = None
 _vs_lock = threading.Lock()
+# When start-up last failed. During an outage every search, delete and readiness
+# check retried it behind the lock and waited out a connection timeout; for a
+# minute after a failure they now fail at once instead.
+_failed_start_at: float | None = None
+_START_RETRY_SECONDS = 60.0
 
 
 def get_vector_store() -> VectorStore:
-    global _vector_store
+    global _vector_store, _failed_start_at
     if _vector_store is None:
         with _vs_lock:
             if _vector_store is None:
+                if _failed_start_at is not None and time.monotonic() - _failed_start_at < _START_RETRY_SECONDS:
+                    raise RuntimeError("Vector store start-up failed recently; it is retried shortly")
                 candidate = VectorStore()
                 try:
                     candidate.initialize()
                 except Exception:
                     # A local Qdrant client holds its storage lock until closed.
                     candidate.close()
+                    _failed_start_at = time.monotonic()
                     raise
-                _vector_store = candidate
+                _vector_store, _failed_start_at = candidate, None
     return _vector_store
 
 
 def close_vector_store() -> None:
-    global _vector_store
+    global _vector_store, _failed_start_at
+    _failed_start_at = None
     if _vector_store is not None:
         _vector_store.close()
         _vector_store = None

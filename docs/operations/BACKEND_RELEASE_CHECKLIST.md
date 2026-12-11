@@ -54,13 +54,13 @@ Bootstrap a fresh local machine:
 - API/worker use a non-owner app database role.
 - Alembic ran with the migration/table-owner role.
 - `GET /health` is green.
-- Authenticated `GET /v1/health/deep` reports DB, Redis, worker, jobs, vector, and configured LLM provider.
+- As the operator (`X-API-Key` or an admin account), `GET /v1/health/deep` reports DB, Redis, worker, jobs, vector, and whether the AI model provider is configured.
 - `/app` serves the React build from `frontend/dist`.
 - `/v1/client-config` exposes production legal URLs and no secrets.
 - `python scripts/smoke_api.py` passes.
 - `k6 run load/k6-health.js` passes.
 - `k6 run load/k6-api-flow.js` passes.
-- Backup and restore drill completed.
+- Backup and restore drill completed (self-hosted; the hosted service keeps no database backups).
 - `reports/closed-beta-evidence-*.json` and `reports/closed-beta-gap-report-*.md` were generated from the target environment with no failed steps and only understood infrastructure blockers.
 
 ## Tag

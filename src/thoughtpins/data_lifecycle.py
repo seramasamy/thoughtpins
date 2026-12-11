@@ -305,6 +305,36 @@ def release_entry_references(session: Session, *, user_id: str, entry_id: str) -
     )
 
 
+def delete_entry_and_derived_data(session: Session, entry: RawEntry, *, user_id: str) -> tuple[list[str], list[Memory]]:
+    """Delete one entry with what was derived from it, inside the caller's transaction.
+
+    Its own rows go by cascade. Two things it left elsewhere go too: facts it
+    added to shared people and places, and the uploaded original its document
+    names. Memories a correction in it had hidden come back. Returns the removed
+    memory ids and the restored memories, for a vector refresh after the commit.
+    """
+    from thoughtpins.chat.entry_demotion import remove_entry_attributes, restore_superseded_memories
+    from thoughtpins.voice_archive import delete_voice_assets_for_entry
+
+    memory_ids = [memory.id for memory in entry.memories]
+    restored = restore_superseded_memories(session, entry, user_id=user_id)
+    remove_entry_attributes(session, entry, user_id=user_id)
+    uploads = [_upload_reference(document) for document in entry.document_sources]
+    if any(uploads):
+        session.query(StoredAttachment).filter(
+            StoredAttachment.user_id == user_id, StoredAttachment.reference.in_([ref for ref in uploads if ref])
+        ).delete(synchronize_session=False)
+    delete_voice_assets_for_entry(session, user_id=user_id, raw_entry_id=entry.id)
+    release_entry_references(session, user_id=user_id, entry_id=entry.id)
+    session.delete(entry)
+    return memory_ids, restored
+
+
+def _upload_reference(document: DocumentSource) -> str:
+    upload = (document.metadata_json or {}).get("upload")
+    return str(upload.get("attachment_ref") or "") if isinstance(upload, dict) else ""
+
+
 def delete_user_data(session: Session, user_id: str) -> dict[str, int]:
     """Delete all user-owned data and deactivate the user account.
 

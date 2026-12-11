@@ -13,17 +13,20 @@ from starlette.concurrency import run_in_threadpool
 
 from thoughtpins.api_contracts import COMMON_ERROR_RESPONSES
 from thoughtpins.api_gateway import (
-    _client_ip,
-    _content_length_too_large,
+    RequestBodyLimit,
+    _default_response_headers,
     _extract_api_key,
     _is_invite_blocked,
     _is_public_path,
+    _metric_path,
+    _rate_limit_bucket,
     _rate_limit_for_path,
     _resolve_request_user,
     _safe_request_id,
-    _security_headers,
-    is_public_auth_path,
-    maintenance_refusal,
+    early_refusal,
+    is_nul_byte_error,
+    public_rate_limit_refusal,
+    warm_rate_limit_buckets,
 )
 from thoughtpins.api_idempotency_http import call_with_idempotency
 from thoughtpins.api_openapi import install_openapi_contract
@@ -100,7 +103,7 @@ if config.CORS_ALLOW_ORIGINS:
         CORSMiddleware,
         allow_origins=config.CORS_ALLOW_ORIGINS,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-API-Key", "X-Request-ID"],
         expose_headers=["Retry-After", "X-Idempotent-Replay", "X-Request-ID"],
     )
@@ -137,16 +140,23 @@ async def usage_budget_exception_handler(request: Request, exc: UsageBudgetExcee
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
     request_id = _request_id(request)
+    # Without the rejected input: it can be a password that failed validation.
+    details = [{key: value for key, value in error.items() if key != "input"} for error in exc.errors()]
     return JSONResponse(
         status_code=422,
         headers={"X-Request-ID": request_id},
-        content=_error_payload("validation_error", "Request validation failed", request_id, exc.errors()),
+        content=_error_payload("validation_error", "Request validation failed", request_id, details),
     )
 
 
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     request_id = _request_id(request)
+    if is_nul_byte_error(exc):
+        # A NUL byte inside a JSON string. The sender's mistake, not an outage,
+        # so it is a 400 and not an error report.
+        logger.warning("Request text held a NUL byte request_id={}", request_id)
+        return _error_response(400, "bad_request", "Text cannot contain NUL characters", request_id)
     logger.exception("Unhandled API error request_id={}", request_id)
     return JSONResponse(
         status_code=500,
@@ -163,48 +173,25 @@ async def api_auth_middleware(request: Request, call_next):
 
     async def finish(response):
         response.headers["X-Request-ID"] = request_id
-        for key, value in _security_headers().items():
-            if key not in response.headers:
-                response.headers[key] = value
+        for key, value in _default_response_headers(request.url.path).items():
+            response.headers.setdefault(key, value)
         _record_metric(
             request.method,
-            request.url.path,
+            _metric_path(request),
             response.status_code,
             time.perf_counter() - started,
         )
         return response
 
     try:
-        if _content_length_too_large(request):
-            return await finish(
-                _error_response(
-                    413,
-                    "payload_too_large",
-                    "Request body is too large",
-                    request_id,
-                )
-            )
-
-        maintenance = maintenance_refusal(request, request_id, _error_response)
-        if maintenance is not None:
-            return await finish(maintenance)
+        refusal = early_refusal(request, request_id, _error_response)
+        if refusal is not None:
+            return await finish(refusal)
 
         if request.method == "OPTIONS" or _is_public_path(request.url.path):
-            if is_public_auth_path(request.url.path):
-                key = f"public:{_client_ip(request) or 'unknown'}:{request.url.path}"
-                allowed, retry_after = await run_in_threadpool(
-                    check_rate_limit, key, limit=_rate_limit_for_path(request.url.path)
-                )
-                if not allowed:
-                    return await finish(
-                        _error_response(
-                            429,
-                            "rate_limit_exceeded",
-                            "Rate limit exceeded",
-                            request_id,
-                            retry_after=retry_after,
-                        )
-                    )
+            refusal = await public_rate_limit_refusal(request, request_id, _error_response, check_rate_limit)
+            if refusal is not None:
+                return await finish(refusal)
             return await finish(await call_next(request))
 
         key = _extract_api_key(request)
@@ -230,10 +217,11 @@ async def api_auth_middleware(request: Request, call_next):
                     details={"contact_email": config.INVITE_REQUEST_EMAIL},
                 )
             )
+        limit = _rate_limit_for_path(request.url.path, request.method)
         allowed, retry_after = await run_in_threadpool(
             check_rate_limit,
-            f"user:{identity.user_id}:{request.url.path}",
-            limit=_rate_limit_for_path(request.url.path),
+            f"user:{identity.user_id}:{limit}:{_rate_limit_bucket(request)}",
+            limit=limit,
         )
         if not allowed:
             return await finish(
@@ -272,8 +260,12 @@ async def api_auth_middleware(request: Request, call_next):
             )
         )
     except Exception:
-        _record_metric(request.method, request.url.path, 500, time.perf_counter() - started)
+        _record_metric(request.method, _metric_path(request), 500, time.perf_counter() - started)
         raise
+
+
+# Added last, so it is outermost: the idempotency check above reads the body too.
+app.add_middleware(RequestBodyLimit)
 
 
 def current_user_id(request: Request) -> str:
@@ -332,3 +324,4 @@ app.include_router(
 
 
 install_openapi_contract(app, is_public_path=_is_public_path)
+warm_rate_limit_buckets(app)  # at import, so a broken API description fails start-up, not requests

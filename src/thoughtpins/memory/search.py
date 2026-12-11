@@ -45,7 +45,7 @@ from thoughtpins.memory.search_support import (
     graph_search_hits,
 )
 from thoughtpins.memory.search_types import SearchResult, SearchUnavailable
-from thoughtpins.memory.store import MemoryStore
+from thoughtpins.memory.store import MemoryStore, like_literal
 from thoughtpins.memory.vector_store import get_vector_store
 from thoughtpins.store import get_session
 
@@ -172,7 +172,9 @@ def search(
             )
         )
         _channel("graph_evidence")(
-            lambda: _collect_graph_evidence(active, results, query, user_id=user_id, limit=limit)
+            lambda: _collect_graph_evidence(
+                active, results, query, user_id=user_id, include_private=include_private, limit=limit
+            )
         )
 
         candidates = list(results.values())
@@ -225,7 +227,8 @@ def _collect_exact_phrase(
         return
     matches = (
         _memory_query(session, user_id=user_id, include_private=include_private)
-        .filter(Memory.text.ilike(f"%{exact}%"))
+        # Escaped, or "____" would be four wildcards matching every memory.
+        .filter(Memory.text.ilike(f"%{like_literal(exact)}%", escape="\\"))
         .limit(limit)
         .all()
     )
@@ -380,10 +383,11 @@ def _collect_graph_evidence(
     query: str,
     *,
     user_id: str | None,
+    include_private: bool,
     limit: int,
 ) -> None:
     """Relationship facts, which carry no row of their own to key on."""
-    hits = graph_search_hits(session, query, user_id=user_id, limit=max(5, limit // 2))
+    hits = graph_search_hits(session, query, user_id=user_id, limit=max(5, limit // 2), include_private=include_private)
     for rank, hit in enumerate(hits, start=1):
         key = _stable_key("graph", hit.text)
         existing = results.get(key)

@@ -30,36 +30,63 @@ app, a FastAPI backend, and an Obsidian-compatible vault. Five destinations —
 **Recap, People, Chat, Places, and Pins** — keep the experience consistent across
 screens. Android has a separate client and build checks.
 
-<img src="docs/assets/demo/thought-pins-demo.gif" alt="A 54-second walkthrough on the live site with a fictional demo account: an Obsidian journal of eight dated notes is previewed and imported, the entries keep their original dates, and an empty chat answers three questions that each need several of those entries (a birthday cake deadline, running progress over three runs, and a book club date that was moved), followed by the person cards built from the notes." width="100%">
+<img src="docs/assets/demo/thought-pins-demo.gif" alt="A 48-second walkthrough on the live site with a fictional demo account, with step captions: a note written in the journal and a note told to Chat are saved, both appear in the same journal, a question asked from the journal page is answered from several notes (including a deadline a later note moved and a date worked out from the party day), a question in Chat brings in details from other notes such as an allergy and the room's guest limit, and the people cards built from the notes." width="100%">
 
-*54 seconds on the live service, recorded in December 2026 with a fictional
-demo account that was deleted afterwards. The chat starts empty, so every
-answer comes from the imported entries. The waits while notes are processed
+*48 seconds on the live service with a fictional demo account, deleted afterwards. Five
+notes were saved beforehand through the same journal and Chat screens; two are saved on
+camera. The step captions are added for the demo. The waits while notes are processed
 and answers are written are cut. [Full-quality video](docs/assets/demo/thought-pins-demo.mp4) ·
 [Mobile and desktop previews](https://thoughtpins.com/#product).*
 
-### Project status: complete (v1.0.3)
+### Project status: complete (v1.1.0)
 
 Thought Pins is finished as a self-contained project (v1.0, December 2026) and
-is kept running as it is. Patch releases since then contain fixes only.
+is kept running as it is. The releases since then contain fixes, hardening and
+documentation, with small backwards-compatible additions to the API and no new
+product features.
 
 - **What runs:** the hosted web app at [thoughtpins.com](https://thoughtpins.com),
   an early beta with open registration, and everything in this repository:
   the backend, web app, background workers, and the tests and checks CI runs.
-- **What is measured:** a [published retrieval study](docs/research/2026-09-retrieval/README.md)
-  that replays without an API key. On 182 held-out LongMemEval questions, the
-  model-assisted ranker put every supporting source in the top five for 178,
-  against 153 for tuned BM25. The same model reranking tuned BM25's candidates
-  reached 169, so the gain belongs to the model-assisted system as a whole,
-  not to the local scorer.
+- **What is measured:** source retrieval on a public benchmark; see
+  [Results at a glance](#results-at-a-glance).
 - **What is not established:** use by anyone besides the author, answer
   accuracy, and the iOS and Android clients, which are built and tested here
   but not released. The hosted service keeps no database backups.
 - **Left running unattended:** what can change on its own over the years, and
   the setting that fixes each, is in [Long-term operation](docs/operations/LONG_TERM_OPERATION.md).
+- **Final review:** before v1.1.0 the code was reviewed end to end for data
+  loss, privacy, security and long-term operation. The fixes, each with a
+  regression test, are in the [changelog](CHANGELOG.md) and, one by one, in the
+  [review log](docs/release/V1_1_0_REVIEW_LOG.md); what was left, and why, is in
+  the [technical debt register](docs/architecture/TECHNICAL_DEBT_REGISTER.md#december-2026-final-review-v110).
 
 Source, automated checks, and setup instructions are public. See
 [validation and limits](#validation-and-limits) for what the evidence supports.
+
+### Results at a glance
+
+**With the local scorer plus a language model reranking its top 20, 178 of 182
+held-out LongMemEval questions had every supporting source in the top five,
+against 153 for tuned BM25.** From a [published study](docs/research/2026-09-retrieval/README.md)
+that replays offline without an API key.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture/assets/retrieval-results-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/architecture/assets/retrieval-results-light.svg">
+  <img alt="Bar chart: on 182 held-out LongMemEval questions, every supporting source was in the top five for 153 with tuned BM25, 169 with a language model reranking BM25's top 20, and 178 with the local scorer plus a language model reranking its top 20; nDCG@10 0.927, 0.957 and 0.973." src="docs/architecture/assets/retrieval-results-dark.svg" width="100%">
+</picture>
+
+- **Why it holds up:** a decision rule registered locally before scoring and not
+  relaxed afterwards · a matched control · paired confidence intervals and
+  Holm-corrected p-values · negative results kept, including a local scorer that
+  failed promotion on its own · an offline replay against SHA-256-checked inputs ·
+  metrics re-checked by separately written [audit code](docs/research/2026-09-retrieval/AUDIT.md).
+- **What it does not show:** a win over the matched control (the same language
+  model reranking BM25's candidates), answer accuracy (the official 500-question
+  answer evaluation was not run), results beyond this benchmark, or the live
+  app's full retrieval. The live app's ranking policy alone, replayed on
+  BM25-seeded benchmark sessions, reached 150.
 
 ### Capture in the web app
 
@@ -114,7 +141,7 @@ stage an inspectable contract.
 | **Typed extraction and provenance** | Bounded ontology, entity resolution, attributed claims, temporal validity and supersession preserve the relationship between a memory and its source. [Ingestion](src/thoughtpins/ingestion/service.py) · [Schema](src/thoughtpins/db.py) |
 | **Hybrid candidate generation** | Eight retrieval paths combine exact phrases, lexical matches, embeddings, entity/graph evidence and source titles. An unavailable channel can degrade recall without aborting all search. [Search](src/thoughtpins/memory/search.py) |
 | **Replayable ranking** | Reciprocal rank fusion, bounded relevance/salience signals, social attribution penalties, and adaptive diversity/coverage selection. The ranking policy exposes 20 validated parameters and explicit ablation switches. [Ranker](src/thoughtpins/memory/ranking.py) |
-| **Evidence-aware context** | Query-specific evidence planning, source labels and token budgeting retain attribution and mark retrieved text as untrusted input. [Evidence plan](src/thoughtpins/memory/evidence_plan.py) · [Context](src/thoughtpins/memory/context_package.py) |
+| **Evidence-aware context** | Query-specific evidence planning, source labels and character-count budgeting retain attribution and mark retrieved text as untrusted input. [Evidence plan](src/thoughtpins/memory/evidence_plan.py) · [Context](src/thoughtpins/memory/context_package.py) |
 | **Durable asynchronous work** | Relational job claims, broker handoff recovery and deduplicated persistence address interrupted and repeated delivery. [Job delivery](docs/architecture/TECHNICAL_REVIEW_GUIDE.md#job-delivery) |
 | **Tenant and lifecycle boundaries** | User-scoped storage, PostgreSQL RLS, private-recall controls, token rotation, export and coordinated deletion across derived indexes. [RLS verification](scripts/verify_postgres_rls.py) · [Lifecycle](src/thoughtpins/data_lifecycle.py) |
 
@@ -123,12 +150,18 @@ stage an inspectable contract.
 On capture, original sources and extracted entities, relationships and memories
 are persisted in SQL; vector and graph projections provide additional access
 paths. SQL holds the authoritative records, and supported derived indexes can
-be rebuilt. At query time, the following stages assemble evidence for a reply.
+be rebuilt. The figure shows both paths: saving a note, and the stages that assemble
+evidence for a reply.
 
-![Five stages: scoped question, eight retrieval paths, merge and ranking, evidence context, model response.](docs/architecture/assets/retrieval-pipeline.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture/assets/retrieval-pipeline-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/architecture/assets/retrieval-pipeline-light.svg">
+  <img alt="How Thought Pins saves a note (capture, extract, commit to PostgreSQL, index) and answers a question (eight retrieval paths in three groups, merge and rank by reciprocal rank fusion, select, evidence pack, answer)." src="docs/architecture/assets/retrieval-pipeline-dark.svg" width="100%">
+</picture>
 
-Scope → collect → merge/rank/select → build context → respond. The diagram is
-a static SVG, with the channel and ranking contracts described in the text below.
+Save: capture → extract → commit → index. Ask: scope → collect → merge, rank and
+select → build context → respond. The diagram is a static SVG, with the channel
+and ranking contracts described in the text below.
 
 The channel groups show complementary mechanisms, not parallel execution or
 independent votes. The current collectors run sequentially; `entity_filter`
@@ -252,7 +285,7 @@ gain passes the registered decision rule (Holm-adjusted p=0.0016).
 | Previous GLM reranker | 0.966885 | 180/182 | 163/182 |
 | Experimental scorer plus GLM | 0.973263 | 174/182 | 178/182 |
 
-The [independent accuracy audit](docs/research/2026-09-retrieval/AUDIT.md)
+The [separately written accuracy audit](docs/research/2026-09-retrieval/AUDIT.md)
 recalculates the scores and statistics without importing the original evaluator.
 Against tuned BM25, nDCG improves on 42 questions, declines on 16 and ties on
 124. These questions search their supplied histories of 38-62 sessions each.

@@ -349,9 +349,31 @@ def ensure_budget_available(user_id: str | None, *, is_admin: bool = False) -> N
     """Raise :class:`UsageBudgetExceeded` when a metered call must not proceed."""
     if not config.USAGE_ENFORCEMENT_ENABLED or not user_id:
         return
-    if is_admin and config.USAGE_BUDGET_EXEMPT_ADMINS:
-        return
+    try:
+        _enforce_budgets(user_id)
+    except UsageBudgetExceeded as exc:
+        # Admins are exempt from the per-account cap, never from the service-wide
+        # one, which is what keeps total spend capped. The model client knows
+        # only the tenant, so being an admin is looked up here, and only when the
+        # per-account cap would block.
+        exempt = config.USAGE_BUDGET_EXEMPT_ADMINS and (is_admin or _is_admin_account(user_id))
+        if exc.scope == "user" and exempt:
+            return
+        raise
 
+
+def _is_admin_account(user_id: str) -> bool:
+    from thoughtpins.db import User
+    from thoughtpins.store import get_session
+
+    session = get_session()
+    try:
+        return bool(session.query(User.is_admin).filter(User.id == user_id).scalar())
+    finally:
+        session.close()
+
+
+def _enforce_budgets(user_id: str) -> None:
     global_budget = config.USAGE_GLOBAL_MONTHLY_BUDGET_USD
     if global_budget > 0:
         platform_spend = get_platform_month_spend_usd()

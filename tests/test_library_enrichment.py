@@ -138,3 +138,45 @@ def test_enrichment_cannot_read_another_owners_source(isolated_db, monkeypatch):
         session.add(source)
         session.commit()
         assert run_document_enrichment(session, user_id=other.id, document_id=source.id)["type"] == "skipped"
+
+
+def test_a_saved_article_adds_no_expenses_or_to_dos_and_its_memories_read_as_a_document(isolated_db, monkeypatch):
+    """An article's prices and requests were stored as the user's own expenses and to-dos, labelled journal."""
+    from thoughtpins import library
+    from thoughtpins.config import config
+    from thoughtpins.db import ActionItem, Expense, Memory
+    from thoughtpins.memory.search_support import _mem_to_result
+    from thoughtpins.store import get_session
+    from thoughtpins.users import get_or_create_default_user
+
+    for target in (config, type(config)):
+        monkeypatch.setattr(target, "LIBRARY_EXTRACT_GRAPH", True)
+    monkeypatch.setattr(library, "_index_document_memories", lambda memories: None)
+    monkeypatch.setattr(library, "_mirror_document_to_graph_backend", lambda *a, **k: None)
+    prompts: list[str] = []
+
+    class Model:
+        def extract_json(self, system_prompt, user_prompt, schema_json):
+            prompts.append(user_prompt)
+            return {
+                "memories": [{"memory_type": "fact", "text": "The iPhone 15 cost $799 at launch."}],
+                "action_items": [{"description": "sign up at example.com"}],
+                "expenses": [{"amount": 799, "merchant_or_place": "Apple Store"}],
+            }
+
+    monkeypatch.setattr("thoughtpins.ingestion.extraction.get_llm_client", Model)
+    text = (
+        "The iPhone 15 cost $799 at launch from Apple Store. "
+        "Remind me to sign up at example.com for the launch newsletter today."
+    )
+    with get_session() as session:
+        user_id = get_or_create_default_user(session=session).id
+        entry_id = library.ingest_document_text(session, text, user_id=user_id, title="Phone launch recap").raw_entry_id
+
+    with get_session() as session:
+        assert session.query(Expense).filter(Expense.raw_entry_id == entry_id).count() == 0
+        assert session.query(ActionItem).filter(ActionItem.raw_entry_id == entry_id).count() == 0
+        extracted = session.query(Memory).filter(Memory.raw_entry_id == entry_id, Memory.memory_type == "fact").one()
+        found = _mem_to_result(extracted)
+    assert (found.source_kind, found.source_title) == ("document", "Phone launch recap")
+    assert '"I", "me", "my" refer to its author, never to the user.' in prompts[0]

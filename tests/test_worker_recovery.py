@@ -12,6 +12,8 @@ def in_memory_worker(monkeypatch) -> None:
     monkeypatch.setattr(config, "CELERY_BROKER_URL", "memory://")
     monkeypatch.setattr(config, "CELERY_RESULT_BACKEND", "cache+memory://")
     monkeypatch.setattr(config, "REDIS_URL", "")
+    # These tests have no database; the retention sweep is covered on its own.
+    monkeypatch.setattr("thoughtpins.worker.sweep_retention_if_due", lambda: 0)
 
 
 def test_worker_recovery_relay_is_throttled(monkeypatch) -> None:

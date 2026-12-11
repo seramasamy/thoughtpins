@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from datetime import date, datetime, timezone
 from datetime import time as datetime_time
 
@@ -364,23 +365,38 @@ def _auto_link_entities_to_memories(session, raw_entry_id: str):
         if mem.subject_entity_id and mem.object_entity_id:
             continue  # Already fully linked
 
-        mem_text_lower = mem.text.lower()
-        for entity in all_entities:
-            name_lower = entity.canonical_name.lower()
-            # Skip if name is too short (would produce false matches)
-            if len(name_lower) < 4:
+        # Names shorter than four letters produce too many false matches.
+        named = [
+            entity
+            for entity in all_entities
+            if len(entity.canonical_name) >= 4 and _names(mem.text, entity.canonical_name)
+        ]
+        # A name several entities share could mean any of them, so it links none.
+        name_counts = Counter(entity.canonical_name.casefold() for entity in named)
+        for entity in named:
+            if name_counts[entity.canonical_name.casefold()] > 1:
                 continue
-            # Check if entity name appears in memory text
-            if name_lower in mem_text_lower:
-                if not mem.subject_entity_id and entity.type in ("person", "topic", "project"):
-                    mem.subject_entity_id = entity.id
-                    links_created += 1
-                elif not mem.object_entity_id and entity.id != mem.subject_entity_id:
-                    mem.object_entity_id = entity.id
-                    links_created += 1
+            if not mem.subject_entity_id and entity.type in ("person", "topic", "project"):
+                mem.subject_entity_id = entity.id
+                links_created += 1
+            elif not mem.object_entity_id and entity.id != mem.subject_entity_id:
+                mem.object_entity_id = entity.id
+                links_created += 1
 
     if links_created > 0:
         logger.debug("Auto-linked {} entity references for entry {}", links_created, raw_entry_id)
+
+
+def _names(text: str, name: str) -> bool:
+    """Whether text uses a name as a whole word, capitalised if the name is.
+
+    "I will call the dentist" does not name Will, and "supermarket" does not name Mark.
+    """
+    pattern = rf"(?<!\w){re.escape(name)}(?!\w)"
+    return any(
+        not name[0].isupper() or found.group(0)[0].isupper()
+        for found in re.finditer(pattern, text or "", re.IGNORECASE)
+    )
 
 
 def _pick_max_sensitivity(tags: list[str]) -> str:

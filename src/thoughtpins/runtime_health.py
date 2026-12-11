@@ -50,14 +50,17 @@ def build_deep_health_checks(user_id: str) -> dict[str, Any]:
     return checks
 
 
-def build_readiness_checks() -> dict[str, Any]:
-    """Check shared runtime dependencies without reading tenant-owned data."""
-    checks: dict[str, Any] = {
-        "db": {"status": "unknown"},
-        "redis": redis_health(),
-        "worker": worker_health(),
-        "vector": vector_health(),
-    }
+def build_readiness_checks(*, api_only: bool = False) -> dict[str, Any]:
+    """Check shared runtime dependencies without reading tenant-owned data.
+
+    ``api_only`` covers what this process needs to serve requests: the database
+    and Redis. The worker and the vector store are separate services the app
+    degrades around, so they must not decide whether a new API build goes live.
+    """
+    checks: dict[str, Any] = {"db": {"status": "unknown"}, "redis": redis_health()}
+    if not api_only:
+        checks["worker"] = worker_health()
+        checks["vector"] = vector_health()
     session = get_session()
     try:
         session.execute(text("SELECT 1")).scalar_one()

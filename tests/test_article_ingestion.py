@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import socketserver
+import threading
+import time
+
 import httpx
 
 
@@ -518,3 +522,101 @@ def test_ingest_url_promotes_user_pasted_text_for_paid_source(isolated_db, monke
         assert "Key concepts:" in profile.text
     finally:
         session.close()
+
+
+class _SlowDrip(socketserver.BaseRequestHandler):
+    """Answers at once, then sends one byte at a time for as long as the test lets it."""
+
+    def handle(self) -> None:
+        self.request.recv(65_536)
+        self.request.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 1000000\r\n\r\n")
+        while not self.server.stop.wait(0.05):  # type: ignore[attr-defined]
+            try:
+                self.request.sendall(b"a")
+            except OSError:
+                return
+
+
+def test_a_slow_drip_server_cannot_hold_a_fetch_past_its_deadline(monkeypatch):
+    """Each read had a timeout but the whole fetch had none, so a trickle held a request thread."""
+    from thoughtpins import article_fetch
+    from thoughtpins.config import config
+
+    # Loopback is allowed only here, so the server can run inside the test.
+    monkeypatch.setattr(config, "ARTICLE_ALLOW_PRIVATE_URLS", True)
+    monkeypatch.setattr(type(config), "ARTICLE_ALLOW_PRIVATE_URLS", True)
+    monkeypatch.setattr(article_fetch, "FETCH_DEADLINE_SECONDS", 1.0)
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), _SlowDrip)
+    server.daemon_threads = True
+    server.stop = threading.Event()  # type: ignore[attr-defined]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    outcome: dict[str, BaseException] = {}
+
+    def fetch() -> None:
+        try:
+            article_fetch._read_public_http_url(f"http://127.0.0.1:{server.server_address[1]}/drip")
+        except BaseException as exc:
+            outcome["error"] = exc
+
+    try:
+        started = time.monotonic()
+        worker = threading.Thread(target=fetch, daemon=True)
+        worker.start()
+        worker.join(timeout=10)
+        assert not worker.is_alive(), "the fetch was still reading after 10 s"
+        assert time.monotonic() - started < 5
+        assert isinstance(outcome.get("error"), httpx.TimeoutException)
+    finally:
+        server.stop.set()  # type: ignore[attr-defined]
+        server.shutdown()
+        server.server_close()
+
+
+def test_the_substack_feed_is_fetched_through_the_checked_reader(monkeypatch):
+    """The feed used to follow any redirect, including one to an internal address."""
+    from thoughtpins import article_fetch
+    from thoughtpins.config import config
+
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(str(request.url))
+        if request.url.path == "/feed":
+            return httpx.Response(302, headers={"Location": "http://127.0.0.1/internal-feed"})
+        return httpx.Response(200, text="<rss><channel><title>Internal</title></channel></rss>")
+
+    real_client = httpx.Client
+
+    def mocked_client(**kwargs):
+        return real_client(transport=httpx.MockTransport(handler), **kwargs)
+
+    for name, value in (("ARTICLE_ALLOW_PRIVATE_URLS", False), ("OPEN_ACCESS_RESOLUTION_ENABLED", False)):
+        monkeypatch.setattr(config, name, value)
+        monkeypatch.setattr(type(config), name, value)
+    monkeypatch.setattr(config, "ARTICLE_FETCH_PROVIDERS", ["substack"])
+    monkeypatch.setattr(article_fetch, "_validate_public_dns", lambda url: (True, ""))
+    monkeypatch.setattr(httpx, "Client", mocked_client)
+
+    fetched = article_fetch.fetch_url_text("https://clear-notes.substack.com/p/the-amber-notebook")
+
+    assert requested == ["https://clear-notes.substack.com/feed"]
+    assert fetched.status != "processed"
+
+
+def test_open_original_links_keep_only_web_addresses():
+    """A page's canonical tag can name any scheme; only http(s) may become the link the user opens."""
+    from thoughtpins.article_fetch import _finalize_fetched_source
+
+    for canonical in ("javascript:alert(1)", "intent://open#Intent;end", "file:///etc/passwd"):
+        fetched = _finalize_fetched_source(
+            original_url="https://example.com/story",
+            url="https://example.com/story",
+            title="Story",
+            text=_long_article("orange kite"),
+            source_domain="example.com",
+            access_method="public_fetch",
+            rights_basis="public_web",
+            fetch_status="fetched",
+            canonical_url=canonical,
+        )
+        assert fetched.canonical_url == "https://example.com/story", canonical

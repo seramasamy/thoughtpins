@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import mimetypes
 import tempfile
 import threading
@@ -80,8 +81,8 @@ def _transcribe_local(content: bytes, *, suffix: str, language: str | None) -> M
 
 
 # Rough voice-note bitrate for costing: AAC speech lands near 500 KB/minute.
-# Used only to estimate transcription minutes from payload size, rounded up,
-# so the spend meter can charge the call without decoding the audio.
+# Used only when the provider reports no duration, to estimate transcription
+# minutes from payload size, rounded up, without decoding the audio.
 _APPROX_AUDIO_BYTES_PER_MINUTE = 500_000
 
 
@@ -111,17 +112,20 @@ def _transcribe_hosted(content: bytes, *, suffix: str, language: str | None) -> 
                 data=form,
             )
         response.raise_for_status()
-        estimated_minutes = max(1, -(-len(content) // _APPROX_AUDIO_BYTES_PER_MINUTE))
-        record_llm_usage(
-            user_id=tenant_id,
-            provider="transcription",
-            model=config.TRANSCRIPTION_MODEL,
-            operation="transcription",
-            prompt_tokens=0,
-            completion_tokens=0,
-            cost_usd_override=estimated_minutes * config.TRANSCRIPTION_COST_PER_MINUTE_USD,
-        )
-        payload = response.json()
+        payload: Any = None
+        try:
+            payload = response.json()
+        finally:
+            # Charged even when the reply cannot be read: the audio was processed.
+            record_llm_usage(
+                user_id=tenant_id,
+                provider="transcription",
+                model=config.TRANSCRIPTION_MODEL,
+                operation="transcription",
+                prompt_tokens=0,
+                completion_tokens=0,
+                cost_usd_override=_billed_minutes(len(content), payload) * config.TRANSCRIPTION_COST_PER_MINUTE_USD,
+            )
         text = str(payload.get("text") or "").strip() if isinstance(payload, dict) else ""
         detected_language = (
             str(payload.get("language") or language or "").strip() or None if isinstance(payload, dict) else language
@@ -139,6 +143,24 @@ def _transcribe_hosted(content: bytes, *, suffix: str, language: str | None) -> 
     except (httpx.HTTPError, ValueError) as exc:
         logger.warning("Hosted audio transcription failed: {}", type(exc).__name__)
         return MediaExtraction(kind="audio", error="transcription_failed")
+
+
+def _billed_minutes(size: int, payload: Any) -> int:
+    """Whole minutes to charge: the duration the provider reports, else a size estimate.
+
+    Size alone let a low-bitrate file run for hours while it was metered as
+    minutes. ``duration`` is the verbose reply's field; ``usage.seconds`` is how
+    the plain reply reports the same thing.
+    """
+    seconds: Any = None
+    if isinstance(payload, dict):
+        usage = payload.get("usage")
+        seconds = payload.get("duration")
+        if seconds is None and isinstance(usage, dict) and usage.get("type") == "duration":
+            seconds = usage.get("seconds")
+    if isinstance(seconds, int | float) and not isinstance(seconds, bool) and math.isfinite(seconds) and seconds >= 0:
+        return max(1, math.ceil(seconds / 60))
+    return max(1, -(-size // _APPROX_AUDIO_BYTES_PER_MINUTE))
 
 
 def _normalize_suffix(suffix: str) -> str:

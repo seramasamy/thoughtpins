@@ -291,3 +291,92 @@ def test_production_requires_short_link_lifetime(monkeypatch):
 
     problems = config.validate_startup()
     assert any("MAGIC_LINK_TTL_MINUTES must be 60 or less" in p for p in problems)
+
+
+def _race_after_lookup(monkeypatch, parties: int = 2):
+    """Hold each request just after it has read the token, until all have.
+
+    That is the interleaving parallel requests can produce: every one of them
+    has seen the same attempt count, or the same unused token, before any of
+    them writes.
+    """
+    import threading
+
+    from thoughtpins import magic_link
+
+    barrier = threading.Barrier(parties)
+    held = threading.local()
+    real_utcnow = magic_link._utcnow
+
+    def utcnow():
+        if not getattr(held, "done", False):
+            held.done = True
+            try:
+                barrier.wait(timeout=2)
+            except threading.BrokenBarrierError:
+                pass
+        return real_utcnow()
+
+    monkeypatch.setattr(magic_link, "_utcnow", utcnow)
+
+
+def _run_in_parallel(*calls):
+    from concurrent.futures import ThreadPoolExecutor
+
+    def attempt(call):
+        try:
+            return call()
+        except Exception as exc:
+            return exc
+
+    with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+        return [future.result(timeout=10) for future in [pool.submit(attempt, call) for call in calls]]
+
+
+def test_parallel_guesses_cannot_get_past_the_last_code_attempt(isolated_db, magic_link_enabled, monkeypatch):
+    from thoughtpins import magic_link
+    from thoughtpins.db import MagicLinkToken
+    from thoughtpins.store import get_session
+
+    with get_session() as session:
+        _, code = magic_link.issue_magic_link(session, "race@example.com")
+        record = session.query(MagicLinkToken).filter(MagicLinkToken.email == "race@example.com").one()
+        record.code_attempts = magic_link.MAX_CODE_ATTEMPTS - 1
+        session.commit()
+    wrong = "000000" if code != "000000" else "111111"
+    checked: list[str] = []
+    real_compare = magic_link.secrets.compare_digest
+
+    def compare(a, b):
+        checked.append("guess")
+        return real_compare(a, b)
+
+    monkeypatch.setattr(magic_link.secrets, "compare_digest", compare)
+    _race_after_lookup(monkeypatch)
+
+    def guess():
+        with get_session() as session:
+            return magic_link.consume_magic_code(session, "race@example.com", wrong)
+
+    results = _run_in_parallel(guess, guess)
+
+    assert all(isinstance(result, magic_link.MagicLinkInvalid) for result in results)
+    assert len(checked) == 1, "one attempt was left, so only one guess may be checked"
+
+
+def test_a_sign_in_link_used_twice_at_once_signs_in_only_once(isolated_db, magic_link_enabled, monkeypatch):
+    from thoughtpins import magic_link
+    from thoughtpins.store import get_session
+
+    with get_session() as session:
+        token, _ = magic_link.issue_magic_link(session, "twice@example.com")
+    _race_after_lookup(monkeypatch)
+
+    def consume():
+        with get_session() as session:
+            return magic_link.consume_magic_link(session, token)
+
+    results = _run_in_parallel(consume, consume)
+
+    assert results.count("twice@example.com") == 1
+    assert sum(isinstance(result, magic_link.MagicLinkInvalid) for result in results) == 1

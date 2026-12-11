@@ -233,6 +233,20 @@ def _meaningful_name_words(name: str) -> set[str]:
     return {word for word in re.findall(r"[a-z0-9]+", name.lower()) if word and word not in _RESOLUTION_STOPWORDS}
 
 
+_NAME_TITLES = frozenset(
+    "dr mr mrs ms mx miss prof professor sir dame aunt auntie uncle cousin grandma grandpa coach".split()
+)
+
+
+def _first_name(name: str) -> str:
+    """The first word of a person's name after any title, or "" for a bare title."""
+    for word in name.lower().split():
+        word = word.strip(".,'\"")
+        if word and word not in _NAME_TITLES:
+            return word
+    return ""
+
+
 def _looks_like_acronym_match(surface_name: str, canonical_name: str) -> bool:
     surface_token = re.sub(r"[^A-Za-z0-9]", "", surface_name)
     if not surface_token or len(surface_token) > 8 or not surface_token.isupper():
@@ -282,11 +296,14 @@ def _normalize_entity_type(
             return "concept"
         if word_count >= 4:
             return "concept"
-        if any(marker in name_lower for marker in _EVENT_NAME_MARKERS):
+        # Whole words or their plurals only: "Barbara" and "Barry" are not bars.
+        name_words = set(re.findall(r"[a-z0-9]+", name_lower))
+        name_words |= {word[:-1] for word in name_words if word.endswith("s")}
+        if name_words & _EVENT_NAME_MARKERS:
             return "event"
-        if any(marker in name_lower for marker in _PROJECT_NAME_MARKERS):
+        if name_words & _PROJECT_NAME_MARKERS:
             return "project"
-        if any(marker in name_lower for marker in _PLACE_NAME_MARKERS):
+        if name_words & _PLACE_NAME_MARKERS:
             return "place"
         if word_count >= 3 and not _near_person_marker(name, raw_text):
             return "concept"
@@ -487,10 +504,12 @@ def resolve_entity(
                         _add_alias(ent, surface_name)
                         return ent, False
 
-    # 5. Conservative first-name match for people only
-    if entity_type == "person":
-        surface_first = surface_name.split()[0] if surface_name.split() else surface_name
-        matches = [e for e in all_entities if e.canonical_name.lower().startswith(surface_first.lower())]
+    # 5. A bare first name may mean the one known person with that first name.
+    # A full name never takes this path: "Sam Patel" is not "Sam Lee", and the
+    # whole word must match, so "Al" is not "Alice".
+    if entity_type == "person" and len(surface_name.split()) == 1:
+        surface_first = _first_name(surface_name)
+        matches = [e for e in all_entities if surface_first and _first_name(e.canonical_name) == surface_first]
         if len(matches) == 1:
             return matches[0], False
 
@@ -533,13 +552,13 @@ def create_or_get_entity(
     # Create new entity
     display_name = canonical_guess
     if len(surface_name.split()) == 1 and entity_type == "person":
-        first = surface_name.split()[0]
-        count = (
-            session.query(Entity)
-            .filter(Entity.type == entity_type, Entity.canonical_name.like(f"{first}%"))
+        first = _first_name(surface_name)
+        names = (
+            session.query(Entity.canonical_name)
+            .filter(Entity.type == entity_type)
             .filter(Entity.user_id == user_id if user_id else True)
-            .count()
         )
+        count = sum(1 for (name,) in names.all() if first and _first_name(name) == first)
         if count > 0:
             display_name = f"{canonical_guess} (unknown {count + 1})"
 

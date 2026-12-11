@@ -11,6 +11,8 @@ from fastapi import APIRouter, HTTPException, Request
 from loguru import logger
 from pydantic import BaseModel, Field, field_validator
 
+from thoughtpins.account_claim import release_unproven_password
+from thoughtpins.api_gateway import _client_ip
 from thoughtpins.apple_oauth import AppleOAuthError, exchange_apple_authorization_code
 from thoughtpins.audit import record_audit_event
 from thoughtpins.auth import (
@@ -215,6 +217,10 @@ class TokenResponse(BaseModel):
     refresh_token: str
     token_type: str = "bearer"
     expires_in: int
+    # True when this sign-in proved the address for the first time and removed
+    # a password nobody had proved, ending the account's other sessions. The
+    # app tells the person, who may be the rightful owner.
+    password_removed: bool = False
     model_config = {
         "json_schema_extra": {
             "examples": [
@@ -341,6 +347,12 @@ def create_auth_router(
             except OAuthAccountError as exc:
                 raise HTTPException(status_code=503, detail=str(exc)) from exc
 
+            proven_address = (identity.email or "").strip().lower() if identity.email_verified else ""
+            released = (
+                bool(proven_address)
+                and proven_address == (user.email or "").strip().lower()
+                and release_unproven_password(session, user)
+            )
             prefs = dict(user.preferences_json or {})
             # Remove identity data written by pre-1.0 development builds.
             prefs.pop("oauth_profiles", None)
@@ -359,9 +371,13 @@ def create_auth_router(
                 session,
                 user_id=user.id,
                 action="auth.oauth_login",
-                metadata={"provider": identity.provider, "ip": _client_ip(request)},
+                metadata={
+                    "provider": identity.provider,
+                    "unproven_password_removed": bool(released),
+                    "ip": _client_ip(request),
+                },
             )
-            return TokenResponse(**tokens)
+            return TokenResponse(**tokens, password_removed=bool(released))
         finally:
             session.close()
 
@@ -434,9 +450,11 @@ def create_auth_router(
             if user is None:
                 raise HTTPException(status_code=500, detail="Could not create the account")
 
-        # Receiving the link or code proves control of the inbox, which is what
-        # email verification asks for; record it so verification-gated logins are
-        # not blocked afterwards.
+        # Receiving the link or code proves control of the inbox. A password set
+        # by an unproven registration goes first, with every session, so a
+        # stranger who registered this address cannot keep access.
+        released = release_unproven_password(session, user) if not created else False
+        # Record the proof so verification-gated logins are not blocked afterwards.
         mark_email_verified(user)
         user.last_login_utc = _utcnow()
         tokens = issue_token_pair(
@@ -449,9 +467,14 @@ def create_auth_router(
             session,
             user_id=user.id,
             action="auth.magic_link",
-            metadata={"method": method, "created": created, "ip": _client_ip(request)},
+            metadata={
+                "method": method,
+                "created": created,
+                "unproven_password_removed": released,
+                "ip": _client_ip(request),
+            },
         )
-        return TokenResponse(**tokens)
+        return TokenResponse(**tokens, password_removed=released)
 
     @router.post("/v1/auth/magic-link/consume", response_model=TokenResponse)
     def consume_magic_link_route(req: MagicLinkConsumeRequest, request: Request) -> TokenResponse:
@@ -597,13 +620,6 @@ def _normalize_email_address(value: str | None) -> str | None:
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
         raise ValueError("Invalid email address")
     return value
-
-
-def _client_ip(request: Request) -> str | None:
-    forwarded = request.headers.get("X-Forwarded-For", "")
-    if forwarded:
-        return forwarded.split(",", 1)[0].strip()
-    return request.client.host if request.client else None
 
 
 def _single_apple_client_id() -> str | None:

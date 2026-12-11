@@ -134,3 +134,21 @@ export function formatShortDate(value: string | null | undefined) {
   if (Number.isNaN(date.valueOf())) return value;
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
+
+/**
+ * The first candidate that is a web address. A saved page can name any scheme
+ * as its canonical link, and an app scheme would open on click; the iOS and
+ * Android apps keep only http(s) the same way.
+ */
+export function firstWebUrl(...candidates: (string | null | undefined)[]) {
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    try {
+      const { protocol } = new URL(candidate);
+      if (protocol === "http:" || protocol === "https:") return candidate;
+    } catch {
+      // Not an absolute URL; try the next one.
+    }
+  }
+  return "";
+}

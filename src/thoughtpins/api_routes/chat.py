@@ -134,7 +134,7 @@ def create_chat_router(
 
     @router.get("/v1/chat/conversations", response_model=ChatConversationsPageResponse)
     def get_conversations(
-        page: int = Query(1, ge=1),
+        page: int = Query(1, ge=1, le=100_000),
         limit: int = Query(50, ge=1, le=100),
         surface: str | None = Query(None, max_length=32, pattern=r"^[A-Za-z0-9_-]+$"),
         cursor: str | None = Query(None, max_length=1024),
@@ -171,9 +171,14 @@ def create_chat_router(
     @router.get("/v1/chat/conversations/{conversation_id}/messages", response_model=ChatMessagesPageResponse)
     def get_conversation_messages(
         conversation_id: str,
-        page: int = Query(1, ge=1),
+        page: int = Query(1, ge=1, le=100_000),
         limit: int = Query(100, ge=1, le=200),
         cursor: str | None = Query(None, max_length=1024),
+        latest: bool = Query(
+            False,
+            description="Page back from the newest message instead of forward from the first. "
+            "Items stay in chronological order.",
+        ),
         user_id: str = Depends(current_user_dependency),
     ) -> ChatMessagesPageResponse:
         session = get_session()
@@ -181,7 +186,8 @@ def create_chat_router(
             conversation = find_conversation(session, user_id=user_id, conversation_id=conversation_id)
             if not conversation:
                 raise HTTPException(status_code=404, detail="Chat conversation not found")
-            position = _decode_cursor(cursor, sort="chat.messages.created", direction="asc") if cursor else None
+            direction = "desc" if latest else "asc"
+            position = _decode_cursor(cursor, sort="chat.messages.created", direction=direction) if cursor else None
             items, total, has_next = list_messages(
                 session,
                 user_id=user_id,
@@ -189,6 +195,7 @@ def create_chat_router(
                 page=page,
                 limit=limit,
                 cursor=position,
+                latest=latest,
             )
             return ChatMessagesPageResponse(
                 items=[_message_response(item) for item in items],
@@ -197,10 +204,11 @@ def create_chat_router(
                 total=total,
                 has_next=has_next,
                 next_cursor=_chat_cursor(
-                    items,
+                    # Paging back continues from the oldest message on this page.
+                    items[:1] if latest else items,
                     has_next=has_next,
                     sort="chat.messages.created",
-                    direction="asc",
+                    direction=direction,
                     timestamp_attr="created_at_utc",
                 ),
             )

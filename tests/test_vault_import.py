@@ -4,10 +4,13 @@ import base64
 import hashlib
 import io
 import json
+import random
 import stat
+import string
+import time
 import zipfile
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -709,3 +712,92 @@ def test_resumable_vault_upload_preview_apply_retry_and_cancel(isolated_db, monk
     cancel_response = client.post(f"/v1/import/obsidian/uploads/{canceled_id}/cancel")
     assert cancel_response.status_code == 200
     assert cancel_response.json()["status"] == "canceled"
+
+
+def _finishes_quickly(call, *, seconds: float = 2.0) -> None:
+    started = time.perf_counter()
+    call()
+    elapsed = time.perf_counter() - started
+    assert elapsed < seconds, f"took {elapsed:.1f} s"
+
+
+def test_note_titles_and_source_fields_are_read_in_linear_time():
+    """A long run of spaces after a heading or a source label once froze the import for hours."""
+    from thoughtpins.vault.import_archive import _note_title
+    from thoughtpins.vault.importer import _source_value
+
+    padding = " \t" * 100_000
+    _finishes_quickly(lambda: _note_title(PurePosixPath("note.md"), {}, "# a" + padding + "b"))
+    _finishes_quickly(lambda: _source_value("- Author: a" + padding + "b", "Author"))
+
+    assert _note_title(PurePosixPath("note.md"), {}, "Intro\n#  Field Notes  \nBody") == "Field Notes"
+    assert _note_title(PurePosixPath("note.md"), {}, "#\nNot a heading") == "note"
+    assert _source_value("- URL: https://example.com/a \n- Author: Maya Chen\n", "Author") == "Maya Chen"
+    assert _source_value("- author:\tMaya\r\n", "Author") == "Maya"
+
+
+def test_thoughtpins_export_sections_are_found_in_linear_time():
+    """A note repeating a section heading over an unclosed fence once took hours to scan."""
+    from thoughtpins.vault.importer import _section_fence
+
+    _finishes_quickly(lambda: _section_fence("## Original Text\n ```\n" * 10_000, "Original Text"))
+
+    exported = "# Entry\n\n## Original Text\n\n```text\nFirst line\n```inner\nlast\n```  \n\n## After\n"
+    assert _section_fence(exported, "Original Text") == "First line\n```inner\nlast"
+    assert _section_fence("## Original Text\n```text\nnever closed\n", "Original Text") is None
+    assert _section_fence("## Original Text extra\n```\nx\n```\n", "Original Text") is None
+
+
+def test_a_direct_import_refuses_more_note_text_than_it_can_hold(isolated_db, monkeypatch):
+    """Every note is held in memory, so an import inside a request stops at 64 MB of note text."""
+    from fastapi.testclient import TestClient
+
+    from thoughtpins.api import app
+
+    # Each note passes every per-file check: 5 MB, compressing about 30:1.
+    letters = random.Random(14)
+    rows = "".join("a" * 99 + letters.choice(string.ascii_lowercase) for _ in range(50_000))
+    archive = _zip({f"Notes/note-{index:02d}.md": f"# Note {index}\n{rows}" for index in range(14)})
+    response = TestClient(app).post(
+        "/v1/import/obsidian",
+        json={
+            "filename": "large.zip",
+            "content_base64": base64.b64encode(archive).decode("ascii"),
+            "dry_run": True,
+        },
+    )
+
+    assert response.status_code == 413, response.text
+    assert "resumable" in response.json()["error"]["message"]
+
+
+def test_one_damaged_or_hostile_file_is_skipped_rather_than_failing_the_import():
+    from thoughtpins.vault.import_archive import read_vault_archive
+
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w", zipfile.ZIP_STORED) as package:
+        package.writestr("_System/thoughtpins-vault-manifest.json", "[1]")
+        package.writestr("Notes/Kept.md", "# Kept\n\nA note that reads cleanly.")
+        package.writestr("Notes/Damaged.md", "# Damaged\n\nUNIQUE-DAMAGED-BODY")
+        package.writestr("Notes/Deep.canvas", "[" * 50_000 + "]" * 50_000)
+        package.writestr("Notes/Deep properties.md", "---\nx: " + "[" * 5_000 + "]" * 5_000 + "\n---\n# Deep\n")
+    damaged = stream.getvalue().replace(b"UNIQUE-DAMAGED-BODY", b"UNIQUE-DAMAGED-B0DY")
+    warnings: list[str] = []
+
+    archive = read_vault_archive(damaged, warnings.append)
+
+    assert sorted(note.title for note in archive.notes) == ["Deep", "Kept"]
+    assert archive.thoughtpins_export is False
+    assert any("Damaged.md" in warning for warning in warnings)
+    assert any("Deep.canvas" in warning for warning in warnings)
+    assert any("Deep properties.md" in warning for warning in warnings)
+
+
+def test_frontmatter_infinities_and_nans_are_kept_as_text():
+    """The database's JSON column refuses NaN, so such a note used to fail to import."""
+    from thoughtpins.vault.frontmatter import parse_obsidian_frontmatter
+
+    metadata, _ = parse_obsidian_frontmatter("---\nscore: .nan\nlimit: -.inf\nrating: 4.5\n---\n# Note\n")
+
+    assert json.dumps(metadata, allow_nan=False)
+    assert metadata == {"score": "nan", "limit": "-inf", "rating": 4.5}

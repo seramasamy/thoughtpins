@@ -26,6 +26,10 @@ POLICY_REQUIREMENTS = ROOT / "deploy" / "store" / "store-policy-requirements.jso
 REVIEW_NOTES = ROOT / "deploy" / "store" / "review-notes-template.md"
 DEPLOYMENT_PACKET = ROOT / "deploy" / "closed-beta-deployment-packet.json"
 POLICY_SOURCE_MAX_AGE_DAYS = 120
+# An old policy review only matters when preparing a store submission. Everyday
+# CI must keep passing as the dates age, because deploys require a green run;
+# release and evidence runs pass this flag to make staleness fatal again.
+REQUIRE_FRESH_REVIEW_FLAG = "--require-fresh-policy-review"
 
 REQUIRED_OFFICIAL_REFERENCES = {
     "apple_app_review_guidelines",
@@ -180,16 +184,18 @@ SECRET_PATTERNS = [
 ]
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     failures: list[str] = []
+    warnings: list[str] = []
+    require_fresh = REQUIRE_FRESH_REVIEW_FLAG in (sys.argv[1:] if argv is None else argv)
     packet = _load_json(PACKET, failures)
     inventory = _load_json(INVENTORY, failures)
     policy = _load_json(POLICY_REQUIREMENTS, failures)
     if not packet or not inventory or not policy:
-        return _finish(failures)
+        return _finish(failures, warnings)
 
     _check_basic_packet(packet, failures)
-    _check_policy_source_freshness(packet, policy, inventory, failures)
+    _check_policy_source_freshness(packet, policy, inventory, failures, stale=failures if require_fresh else warnings)
     _check_public_urls(packet, failures)
     _check_env_consistency(packet, failures)
     _check_site_pages(failures)
@@ -204,7 +210,7 @@ def main() -> int:
     _check_no_secrets(PACKET, failures)
     _check_no_secrets(DEPLOYMENT_PACKET, failures)
     _check_code_evidence(failures)
-    return _finish(failures)
+    return _finish(failures, warnings)
 
 
 def _load_json(path: Path, failures: list[str]) -> dict:
@@ -246,15 +252,17 @@ def _check_policy_source_freshness(
     failures: list[str],
     *,
     today: date | None = None,
+    stale: list[str] | None = None,
 ) -> None:
     today = today or date.today()
+    stale = failures if stale is None else stale
     packet_reviewed = packet.get("last_reviewed")
     policy_reviewed = policy.get("sources_checked_on")
     inventory_reviewed = inventory.get("last_reviewed")
 
-    _check_policy_date("submission packet last_reviewed", packet_reviewed, today, failures)
-    _check_policy_date("store-policy sources_checked_on", policy_reviewed, today, failures)
-    _check_policy_date("data-safety inventory last_reviewed", inventory_reviewed, today, failures)
+    _check_policy_date("submission packet last_reviewed", packet_reviewed, today, failures, stale)
+    _check_policy_date("store-policy sources_checked_on", policy_reviewed, today, failures, stale)
+    _check_policy_date("data-safety inventory last_reviewed", inventory_reviewed, today, failures, stale)
 
     if packet_reviewed and policy_reviewed and packet_reviewed != policy_reviewed:
         failures.append("store-policy requirements sources_checked_on must match submission packet last_reviewed")
@@ -274,7 +282,7 @@ def _check_policy_source_freshness(
             failures.append(f"data-safety inventory official reference {key} must match submission packet")
 
 
-def _check_policy_date(label: str, value: object, today: date, failures: list[str]) -> None:
+def _check_policy_date(label: str, value: object, today: date, failures: list[str], stale: list[str]) -> None:
     if not isinstance(value, str) or not value.strip():
         failures.append(f"{label} must be an ISO date")
         return
@@ -288,7 +296,7 @@ def _check_policy_date(label: str, value: object, today: date, failures: list[st
         return
     age_days = (today - checked_on).days
     if age_days > POLICY_SOURCE_MAX_AGE_DAYS:
-        failures.append(f"{label} is stale ({age_days} days old); refresh official Apple/Google policy review")
+        stale.append(f"{label} is stale ({age_days} days old); refresh official Apple/Google policy review")
 
 
 def _check_public_urls(packet: dict, failures: list[str]) -> None:
@@ -674,7 +682,9 @@ def _public_https(value: str) -> bool:
     return parsed.scheme == "https" and bool(parsed.netloc) and parsed.hostname not in {"localhost", "127.0.0.1"}
 
 
-def _finish(failures: list[str]) -> int:
+def _finish(failures: list[str], warnings: list[str]) -> int:
+    for warning in warnings:
+        print(f"WARN: {warning}")
     for failure in failures:
         print(f"FAIL: {failure}")
     if failures:

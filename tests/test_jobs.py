@@ -199,7 +199,7 @@ def test_failed_job_moves_to_dead_letter_after_retries(isolated_db, monkeypatch)
     try:
         stored = session.query(IngestionJob).filter_by(id=job_id).first()
         assert stored.status == "dead_letter"
-        assert stored.metadata_json["dead_letter_reason"] == "llm unavailable"
+        assert stored.metadata_json["dead_letter_reason"] == "Processing failed (RuntimeError)."
     finally:
         session.close()
 
@@ -241,3 +241,95 @@ def test_duplicate_worker_deliveries_claim_job_once(isolated_db, monkeypatch):
         first.result(timeout=5)
 
     assert calls == 1
+
+
+def test_people_see_a_failed_jobs_error_type_never_its_exception_text(isolated_db, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from thoughtpins.api import app
+    from thoughtpins.config import config
+    from thoughtpins.db import IngestionJob
+    from thoughtpins.jobs import create_ingestion_job, run_ingestion_job
+    from thoughtpins.store import get_session
+    from thoughtpins.users import get_or_create_default_user
+
+    for target in (config, type(config)):
+        monkeypatch.setattr(target, "INGESTION_MAX_RETRIES", 1)
+    with get_session() as session:
+        user_id = get_or_create_default_user(session=session).id
+        job_id = create_ingestion_job(session, user_id=user_id, text="Keep this.", source="api").id
+
+    leaked = 'relation "raw_entries" is locked on db.internal:5432 (model provider timeout)'
+
+    def fail_process_message(session, text, **kwargs):
+        raise RuntimeError(leaked)
+
+    monkeypatch.setattr("thoughtpins.jobs.process_message", fail_process_message)
+    run_ingestion_job(job_id, user_id)
+
+    shown = TestClient(app).get(f"/v1/jobs/{job_id}").json()
+    assert shown["status"] == "dead_letter"
+    assert shown["error"] == "Processing failed (RuntimeError)."
+    with get_session() as session:
+        stored = session.get(IngestionJob, job_id)
+        assert leaked not in str(stored.metadata_json) and leaked not in (stored.error or "")
+
+
+def test_a_job_cannot_be_created_for_a_deleted_account(isolated_db):
+    import pytest
+
+    from thoughtpins.data_lifecycle import delete_user_data
+    from thoughtpins.db import IngestionJob
+    from thoughtpins.jobs import create_ingestion_job, get_or_create_ingestion_job
+    from thoughtpins.store import get_session
+    from thoughtpins.users import register_user
+
+    user = register_user(email="deleted-writer@example.com")
+    with get_session() as session:
+        delete_user_data(session, user.id)
+        session.commit()
+
+    with get_session() as session:
+        with pytest.raises(ValueError):
+            create_ingestion_job(session, user_id=user.id, text="Written after deletion.", source="vault")
+        session.rollback()
+        with pytest.raises(ValueError):
+            get_or_create_ingestion_job(session, user_id=user.id, text="Written after deletion.", dedup_key="late-1")
+        session.rollback()
+        assert session.query(IngestionJob).filter(IngestionJob.user_id == user.id).count() == 0
+
+
+class _NaiveReadAsLocal(datetime):
+    """A naive datetime as Python reads it on a host five hours behind UTC."""
+
+    def timestamp(self) -> float:
+        if self.tzinfo is None:
+            return datetime.timestamp(self.replace(tzinfo=timezone(timedelta(hours=-5))))
+        return super().timestamp()
+
+
+def test_worker_heartbeat_age_does_not_depend_on_the_host_time_zone(monkeypatch):
+    import time
+
+    import redis
+
+    from thoughtpins import jobs
+    from thoughtpins.config import config
+
+    class _Redis:
+        def get(self, key):
+            return str(time.time() - 5) if key == jobs.WORKER_HEARTBEAT_KEY else None
+
+        def llen(self, name):
+            return 0
+
+    for target in (config, type(config)):
+        monkeypatch.setattr(target, "INGESTION_QUEUE_BACKEND", "celery")
+        monkeypatch.setattr(target, "REDIS_URL", "redis://heartbeat.invalid:6379/0")
+        monkeypatch.setattr(target, "WORKER_HEARTBEAT_TTL_SECONDS", 120)
+    monkeypatch.setattr(redis.Redis, "from_url", classmethod(lambda cls, *args, **kwargs: _Redis()))
+    monkeypatch.setattr(jobs, "_utcnow", lambda: _NaiveReadAsLocal.now(timezone.utc).replace(tzinfo=None))
+
+    health = jobs.worker_health()
+    assert health["status"] == "ok", health
+    assert health["heartbeat_age_seconds"] < 60

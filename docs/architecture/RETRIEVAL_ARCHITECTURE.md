@@ -57,10 +57,15 @@ policy. Vector filtering and SQL authorization provide complementary checks.
 Local review modes have different authentication rules and must remain isolated
 from production.
 
-![Five stages: scoped question, eight retrieval paths, merge and ranking, evidence context, model response.](assets/retrieval-pipeline.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/retrieval-pipeline-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/retrieval-pipeline-light.svg">
+  <img alt="How Thought Pins saves a note (capture, extract, commit to PostgreSQL, index) and answers a question (eight retrieval paths in three groups, merge and rank by reciprocal rank fusion, select, evidence pack, answer)." src="assets/retrieval-pipeline-dark.svg" width="100%">
+</picture>
 
-Scope → collect → merge/rank/select → build context → respond. The diagram is
-a static SVG, with the channel and ranking contracts described in the text below.
+Save: capture → extract → commit → index. Ask: scope → collect → merge, rank and select →
+build context → respond. The diagram is a static SVG, with the channel and ranking contracts
+described in the text below.
 
 ## 3. Fuse ranks and evidence explicitly
 

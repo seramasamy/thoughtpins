@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 
 def test_nullable_claim_status_defaults_without_dropping_extracted_items() -> None:
     from thoughtpins.llm import AttributedQuote, ExtractedMemory, SocialDynamic
@@ -198,3 +200,31 @@ def test_extract_from_entry_recovers_explicit_fields_after_two_empty_payloads(mo
     assert result.expenses[0].merchant_or_place == "Atlas Cafe"
     assert result.action_items[0].description == "send Maya the draft"
     assert result.action_items[0].due_at == "Tomorrow at 3pm"
+
+
+@pytest.mark.parametrize(
+    ("nulls", "summary"),
+    [
+        ({"entities": None, "relationships": None}, "Partial extraction"),
+        ({"entry_summary": None, "entry_type": None, "entities": None}, "Partial extraction"),
+        ({"entry_summary": 42, "entry_type": None, "events": None}, "42"),
+    ],
+)
+def test_partial_recovery_treats_null_fields_as_empty(monkeypatch, nulls, summary) -> None:
+    """A null where a list or text belongs crashed recovery, after the model call was paid for."""
+    import thoughtpins.ingestion.extraction as extraction
+
+    payload = {"memories": [{"memory_type": "event", "text": "Maya shared the draft."}], **nulls}
+
+    class FakeClient:
+        def extract_json(self, *_args):
+            return payload
+
+    monkeypatch.setattr(extraction, "get_llm_client", FakeClient)
+
+    result = extraction.extract_from_entry("Maya shared the draft.", "2026-07-21T18:00:00")
+
+    assert [memory.text for memory in result.memories] == ["Maya shared the draft."]
+    assert result.entities == [] and result.events == [] and result.relationships == []
+    assert result.entry_summary == summary
+    assert result.entry_type == "journal_entry"

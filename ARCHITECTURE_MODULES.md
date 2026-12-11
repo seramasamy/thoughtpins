@@ -191,6 +191,10 @@ as thin adapters.
   limit parsing, and Telegram-safe message trimming.
 - `founder/`: local founder diagnostics and operational summaries.
 - `data_lifecycle.py`: user export and deletion.
+- `retention.py`: the worker's hourly sweep of expired operational rows (sign-in
+  links, replay records, ended sessions, abandoned uploads, settled job text).
+- `account_claim.py`: gives an account to whoever first proves its email address,
+  removing a password nobody proved.
 - `vault/`: Obsidian-compatible human-readable vault rendering, optional
   plugin-free `.obsidian` defaults, export packaging, validation, and
   source-text escaping. Import orchestration is staged into request validation,

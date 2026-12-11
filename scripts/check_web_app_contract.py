@@ -110,7 +110,12 @@ def main() -> int:
             _req("legal view mounted", "<LegalView"),
             _req("global compose handler", "handleGlobalCompose", "GlobalComposeMode", all_required=True),
             _req("global chat API wiring", "api.chat(token", 'conversation_id: "main"', all_required=True),
-            _req("global journal API wiring", "api.ingest(token, body)", "Entry saved", all_required=True),
+            _req(
+                "global journal API wiring",
+                "api.ingest(token, body, null, messageId)",
+                "Entry saved",
+                all_required=True,
+            ),
             _req("global maintenance pause", "maintenanceMessage", 'setNotice({ tone: "warn"', all_required=True),
         ],
     )
@@ -357,7 +362,7 @@ def main() -> int:
             _req("50k journal max", "maxLength={50000}"),
             _req("queued job visibility", "job_id"),
             _req("browser local draft queue", "DraftQueue", "browserStorage", all_required=True),
-            _req("offline queued draft fallback", 'queue.create(body, "queued")'),
+            _req("offline queued draft fallback", 'queue.create(body, "queued", messageId)'),
             _req("local draft sync", "syncDraftQueue", "Sync queued", all_required=True),
             _req("local draft removal", "queue?.remove", "Remove local draft", all_required=True),
             _req("local draft status visibility", "Local Draft Queue", "attemptCount", "lastError", all_required=True),

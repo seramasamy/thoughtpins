@@ -3,3 +3,11 @@ Copyright 2026 Thought Pins contributors
 
 This product includes software developed by the Thought Pins contributors.
 Third-party dependencies retain their respective copyright and license terms.
+
+This product bundles the following third-party works:
+
+- all-MiniLM-L6-v2 (models/all-MiniLM-L6-v2), by the sentence-transformers
+  authors, licensed under the Apache License 2.0. One configuration file was
+  modified; see models/all-MiniLM-L6-v2/README.md.
+- Newsreader and Source Sans 3 fonts (site/assets/fonts), licensed under the
+  SIL Open Font License 1.1; see site/assets/fonts/OFL.txt.

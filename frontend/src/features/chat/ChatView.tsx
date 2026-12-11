@@ -51,13 +51,16 @@ export function ChatView({ token, run, maintenanceMessage = null, voiceArchiveEn
     const conversations = await run(() => api.chatConversations(token, 1, 50));
     const conversation = conversations?.items.find((item) => item.conversation_key === `web:${CONVERSATION_ID}` || item.title === CONVERSATION_ID);
     if (!conversation) return;
-    const page = await run(() => api.chatMessages(token, conversation.id, 1, 100));
+    const page = await run(() => api.chatMessages(token, conversation.id, 1, 100, true));
     if (page) setMessages(page.items.map(mapServerMessage));
   }, [run, token]);
 
+  // Once when Chat opens. A token renewal mid-send changes `token`, and loading
+  // again then replaced the thread and dropped the message still being sent.
+  const initialLoad = useRef(loadThread);
   useEffect(() => {
-    void loadThread();
-  }, [loadThread]);
+    void initialLoad.current();
+  }, []);
 
   /* When the wait ends, the thinking dots linger for a 160ms fade-out while
      the arriving message rises, so the handoff reads as one exchange. */
@@ -94,8 +97,9 @@ export function ChatView({ token, run, maintenanceMessage = null, voiceArchiveEn
 
   const uploadFile = async (file: File, displayText = `Shared ${file.name}`, destination = attachmentDestination, idempotencyKey?: string) => {
     if (busy) return false;
+    const bubbleId = `upload-${crypto.randomUUID()}`;
     setMessages((current) => [...current, {
-      id: `upload-${crypto.randomUUID()}`,
+      id: bubbleId,
       role: "user",
       text: displayText,
       routeType: "upload",
@@ -109,14 +113,19 @@ export function ChatView({ token, run, maintenanceMessage = null, voiceArchiveEn
         () => api.uploadFile(token, file, { destination, conversation_id: CONVERSATION_ID, idempotency_key: idempotencyKey }),
         "",
       );
-      if (result) setMessages((current) => [...current, {
-        id: `upload-result-${crypto.randomUUID()}`,
-        role: "assistant",
-        text: uploadOutcome(result).text,
-        routeType: uploadOutcome(result).saved ? result.destination : "upload",
-        status: result.status,
-        createdAt: new Date().toISOString(),
-      }]);
+      if (result) {
+        setMessages((current) => [...current, {
+          id: `upload-result-${crypto.randomUUID()}`,
+          role: "assistant",
+          text: uploadOutcome(result).text,
+          routeType: uploadOutcome(result).saved ? result.destination : "upload",
+          status: result.status,
+          createdAt: new Date().toISOString(),
+        }]);
+      } else {
+        // A refused file gets no reply below it, so its own bubble says so.
+        setMessages((current) => current.map((item) => item.id === bubbleId ? { ...item, status: "failed" } : item));
+      }
       return Boolean(result && uploadOutcome(result).saved && uploadOutcome(result).tone !== "error");
     } finally {
       setBusy(false);
@@ -204,10 +213,10 @@ export function ChatView({ token, run, maintenanceMessage = null, voiceArchiveEn
                 )}
                 <footer>
                   <span>{message.role === "user" ? "You" : "Thought Pins"}</span>
-                  {message.status === "failed" && <span>Reply unavailable</span>}
+                  {message.status === "failed" && <span>{message.routeType === "upload" ? "Not uploaded" : "Reply unavailable"}</span>}
                   {message.routeType && !["chat", "conversation"].includes(message.routeType) && <span className="classification-label">{friendlyRoute(message.routeType)}</span>}
                   {message.createdAt && <time dateTime={message.createdAt}>{formatConversationTime(message.createdAt)}</time>}
-                  {message.role === "user" && editingId !== message.id && !message.id.startsWith("local-") && (
+                  {message.role === "user" && editingId !== message.id && !message.id.startsWith("local-") && message.routeType !== "upload" && (
                     <button
                       type="button"
                       className="message-edit-trigger"
@@ -326,6 +335,7 @@ function mapServerMessage(message: ChatMessageResponse): ThreadMessage {
 function friendlyRoute(route: string) {
   return ({
     journal: "Saved as journal",
+    journal_entry: "Saved as journal",
     library: "Pinned source",
     reminder: "Reminder",
     search: "Memory search",

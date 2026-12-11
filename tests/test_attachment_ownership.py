@@ -140,3 +140,31 @@ def test_original_encryption_and_wrong_key_fail_closed(isolated_db, monkeypatch,
     with pytest.raises(RuntimeError, match="decryption"):
         export_attachments(owner, tmp_path / "export")
     assert not list((tmp_path / "export").iterdir())
+
+
+def test_exported_original_names_fit_a_linux_filename(isolated_db, tmp_path):
+    """Names stored before the byte limit could take an export past the 255 bytes Linux allows."""
+    from thoughtpins.db import StoredAttachment
+    from thoughtpins.media.attachments import attachment_manifest, export_attachments
+    from thoughtpins.store import get_session
+    from thoughtpins.users import register_user
+
+    with get_session() as session:
+        owner = register_user(email="long-name@example.invalid", session=session, bypass_system_lock=True).id
+        session.add(
+            StoredAttachment(
+                user_id=owner,
+                reference="09_Attachments/fixture/long-name",
+                original_filename="記" * 100,
+                byte_size=7,
+                payload=b"fixture",
+            )
+        )
+        session.commit()
+        manifest = attachment_manifest(session, owner)
+
+    exported = tmp_path / "export"
+    assert export_attachments(owner, exported) == 1
+    [written] = list(exported.iterdir())
+    assert len(written.name.encode("utf-8")) <= 255
+    assert manifest[0]["vault_export_path"] == f"Attachments/{written.name}"

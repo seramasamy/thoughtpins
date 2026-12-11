@@ -156,6 +156,8 @@ def load_canvas_bytes(payload: bytes) -> dict[str, Any]:
         value = json.loads(payload.decode("utf-8-sig"), parse_constant=_reject_json_constant)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError("Canvas file is not valid UTF-8 JSON") from exc
+    except RecursionError as exc:
+        raise ValueError("Canvas file is nested too deeply") from exc
     if not isinstance(value, dict):
         raise ValueError("Canvas root must be an object")
     return value

@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from thoughtpins.chat.store import attribute_supersede, branch_from
-from thoughtpins.db import ChatConversation, ChatMessage
+from thoughtpins.db import ChatConversation, ChatMessage, IngestionJob
 from thoughtpins.users import lock_active_user_for_write
 from thoughtpins.utils import utcnow
 
@@ -70,5 +70,21 @@ def finalize_edited_branch(
     # The engine commits retirement and the completed replacement together.
     return {
         "superseded_message_ids": [str(row.id) for row in branch],
-        "orphaned_entry_ids": sorted({str(row.raw_entry_id) for row in branch if row.raw_entry_id}),
+        "orphaned_entry_ids": _kept_entry_ids(session, user_id=user_id, branch=branch),
     }
+
+
+def _kept_entry_ids(session: Session, *, user_id: str, branch: list[ChatMessage]) -> list[str]:
+    """Entries the retired turns saved, which an edit keeps rather than deletes."""
+    entry_ids = {str(row.raw_entry_id) for row in branch if row.raw_entry_id}
+    # A save queued for the worker has no entry on its message yet; its job
+    # records the entry once processing finishes.
+    job_ids = [str(row.job_id) for row in branch if row.job_id and not row.raw_entry_id]
+    if job_ids:
+        saved = (
+            session.query(IngestionJob.entry_id)
+            .filter(IngestionJob.user_id == user_id, IngestionJob.id.in_(job_ids), IngestionJob.entry_id.isnot(None))
+            .all()
+        )
+        entry_ids.update(str(row[0]) for row in saved)
+    return sorted(entry_ids)

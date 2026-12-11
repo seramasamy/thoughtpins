@@ -175,9 +175,9 @@ def added_migrations(baseline: str, revision: str, runner: Runner, repo: Path) -
 def check_migrations(baselines: Sequence[str | None], revision: str, runner: Runner, repo: Path) -> None:
     if any(baseline is None for baseline in baselines):
         raise DeployRefused(
-            "production does not report which commit it runs (its build predates revision stamping), so pending "
-            "migrations cannot be computed. Pass --since <sha> naming the oldest deployed build from its Railway "
-            "deployment note, or --migrations-applied after `alembic upgrade head`."
+            "production does not report which commit it runs (a service is stopped, or its build predates revision "
+            "stamping), so pending migrations cannot be computed. Pass --since <sha> naming the oldest deployed build "
+            "from its Railway deployment note, or --migrations-applied after `alembic upgrade head`."
         )
     added = sorted(
         {path for baseline in baselines if baseline for path in added_migrations(baseline, revision, runner, repo)}
